@@ -37,8 +37,10 @@ import {
 } from './api';
 import { ConfirmDialog, HealthPill } from './components/ui';
 import { LoginPage } from './components/LoginPage';
+import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { AppProvider, type AppContextValue, type ToastKind } from './context/AppContext';
 import { useServerState } from './hooks/useServerState';
+import { useTheme } from './themes/ThemeContext';
 import type {
   ExportSettings,
   JobFilters,
@@ -100,6 +102,7 @@ function applyStoredExportDefaults(
 ): ExportSettings {
   const defaults = stored.default_export;
   const next: ExportSettings = { ...current };
+  if (defaults.profile) next.profile = defaults.profile;
   if (defaults.video_export) next.video_export = defaults.video_export;
   if (defaults.video_export === 'webm') next.copy_video = false;
   if (defaults.audio_export) next.audio_export = defaults.audio_export;
@@ -126,6 +129,7 @@ function applyStoredExportDefaults(
 
 export function App() {
   const { language, t, toggleLanguage } = useI18n();
+  const { selectTheme } = useTheme();
   const [isAuthenticated, setIsAuthenticated] = useState(Boolean(getAuthToken()));
   const [filters, setFilters] = useState<JobFilters>(initialJobFilters);
   const server = useServerState(isAuthenticated, filters);
@@ -191,27 +195,26 @@ export function App() {
   useEffect(() => {
     if (!isAuthenticated) return;
     const applyStoredSettings = (stored: SystemSettings) => {
-      const theme = stored.ui.theme;
-      const resolved =
-        theme === 'system'
-          ? window.matchMedia('(prefers-color-scheme: light)').matches
-            ? 'light'
-            : 'dark'
-          : theme;
-      document.documentElement.dataset.theme = resolved;
-      document.documentElement.dataset.density = stored.ui.density;
+      if (stored.ui?.theme) {
+        selectTheme(stored.ui.theme);
+      }
+      if (stored.ui?.density) {
+        document.documentElement.dataset.density = stored.ui.density;
+      }
       setSettings((current) => applyStoredExportDefaults(current, stored));
       setPresetSettings((current) => applyStoredExportDefaults(current, stored));
     };
 
-    void getSystemSettings().then(applyStoredSettings);
+    void getSystemSettings()
+      .then(applyStoredSettings)
+      .catch(() => undefined);
     const onSettingsUpdated = (event: Event) => {
       const detail = (event as CustomEvent<SystemSettings>).detail;
       if (detail) applyStoredSettings(detail);
     };
     window.addEventListener('video-converter:settings-updated', onSettingsUpdated);
     return () => window.removeEventListener('video-converter:settings-updated', onSettingsUpdated);
-  }, [isAuthenticated]);
+  }, [isAuthenticated, selectTheme]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -425,62 +428,70 @@ export function App() {
     [server, showToast, t],
   );
 
+  const submitFilesBatch = useCallback(
+    async (items: StagedServerFile[]): Promise<boolean> => {
+      if (!items.length) {
+        showToast(t('toast.selectStaged'), 'error');
+        return false;
+      }
+      setSubmitting(true);
+      try {
+        const payload = items.map((item) => ({
+          input_filename: item.name,
+          source_root_key: item.uploaded ? undefined : item.rootKey,
+          source_path: item.uploaded ? undefined : item.sourcePath,
+          profile: deriveProfile(settings.video_export, settings.profile),
+          video_export: settings.video_export,
+          copy_video: settings.copy_video,
+          audio_export: settings.audio_export,
+          subtitle_export: settings.subtitle_export,
+          subtitle_language: settings.subtitle_language || null,
+          quality_crf: settings.quality_crf,
+          target_video_bitrate: settings.target_video_bitrate || null,
+          audio_bitrate_kbps: settings.audio_bitrate_kbps,
+          resolution: settings.resolution,
+          encoder_preset: settings.encoder_preset,
+          hardware_acceleration: settings.hardware_acceleration,
+          max_attempts: settings.max_attempts,
+          priority: settings.priority,
+          audio_stream_indexes: settings.audio_stream_indexes ?? null,
+          subtitle_stream_indexes: settings.subtitle_stream_indexes ?? null,
+          audio_channel_mode: settings.audio_channel_mode ?? 'preserve',
+          skip_existing_output: settings.skip_existing_output ?? false,
+        }));
+        const validation = await validateJobs(payload);
+        if (validation.invalid_count) {
+          const first = validation.items.find((item) => !item.valid);
+          showToast(
+            t('toast.validationFailed', {
+              count: validation.invalid_count,
+              detail: first?.message ? `: ${first.message}` : '.',
+            }),
+            'error',
+          );
+          return false;
+        }
+        const response = await createJobsBatch(payload);
+        const submittedIds = new Set(items.map((item) => item.id));
+        setStaged((current) => current.filter((item) => !submittedIds.has(item.id)));
+        showToast(t('toast.jobsQueued', { count: response.jobs.length }), 'success');
+        await server.refreshAll();
+        navigate('/dashboard');
+        return true;
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : t('toast.jobsCreateFailed'), 'error');
+        return false;
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [navigate, server, settings, showToast, t],
+  );
+
   const submitBatch = useCallback(async () => {
     const selected = staged.filter((item) => item.selected);
-    if (!selected.length) {
-      showToast(t('toast.selectStaged'), 'error');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const payload = selected.map((item) => ({
-        input_filename: item.name,
-        source_root_key: item.uploaded ? undefined : item.rootKey,
-        source_path: item.uploaded ? undefined : item.sourcePath,
-        profile: deriveProfile(settings.video_export),
-        video_export: settings.video_export,
-        copy_video: settings.copy_video,
-        audio_export: settings.audio_export,
-        subtitle_export: settings.subtitle_export,
-        subtitle_language: settings.subtitle_language || null,
-        quality_crf: settings.quality_crf,
-        target_video_bitrate: settings.target_video_bitrate || null,
-        audio_bitrate_kbps: settings.audio_bitrate_kbps,
-        resolution: settings.resolution,
-        encoder_preset: settings.encoder_preset,
-        hardware_acceleration: settings.hardware_acceleration,
-        max_attempts: settings.max_attempts,
-        priority: settings.priority,
-        audio_stream_indexes: settings.audio_stream_indexes ?? null,
-        subtitle_stream_indexes: settings.subtitle_stream_indexes ?? null,
-        audio_channel_mode: settings.audio_channel_mode ?? 'preserve',
-        skip_existing_output: settings.skip_existing_output ?? false,
-      }));
-      const validation = await validateJobs(payload);
-      if (validation.invalid_count) {
-        const first = validation.items.find((item) => !item.valid);
-        showToast(
-          t('toast.validationFailed', {
-            count: validation.invalid_count,
-            detail: first?.message ? `: ${first.message}` : '.',
-          }),
-          'error',
-        );
-        return;
-      }
-      const response = await createJobsBatch(payload);
-      setStaged((current) =>
-        current.filter((item) => !selected.some((submitted) => submitted.id === item.id)),
-      );
-      showToast(t('toast.jobsQueued', { count: response.jobs.length }), 'success');
-      await server.refreshAll();
-      navigate('/dashboard');
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : t('toast.jobsCreateFailed'), 'error');
-    } finally {
-      setSubmitting(false);
-    }
-  }, [navigate, server, settings, showToast, staged, t]);
+    await submitFilesBatch(selected);
+  }, [staged, submitFilesBatch]);
 
   const persistPresets = useCallback((next: LocalPreset[]) => {
     localStorage.setItem(presetStorageKey, JSON.stringify(next));
@@ -564,6 +575,7 @@ export function App() {
       setSettings,
       submitting,
       submitBatch,
+      submitFilesBatch,
       jobs: server.jobs,
       filteredJobs,
       jobsLoading: server.jobsLoading,
@@ -612,6 +624,7 @@ export function App() {
       settings,
       submitting,
       submitBatch,
+      submitFilesBatch,
       filteredJobs,
       selectedJobIds,
       filters,
@@ -692,6 +705,7 @@ export function App() {
                 }
               />
             </div>
+            <ThemeSwitcher onOpenSettings={() => navigate('/settings')} />
             <button
               className="btn btn-outline header-action"
               onClick={() =>
@@ -726,28 +740,41 @@ export function App() {
       </header>
 
       <main className="main-container">
-        <Suspense fallback={<div className="p-4 text-zinc-500">{t('loading.page')}</div>}>
-          <Switch>
-            <Route path="/dashboard">
-              <DashboardPage />
-            </Route>
-            <Route path="/jobs/:jobId">
-              <DashboardPage />
-            </Route>
-            <Route path="/convert">
-              <ConvertPage />
-            </Route>
-            <Route path="/presets">
-              <PresetsPage />
-            </Route>
-            <Route path="/settings">
-              <SettingsPage />
-            </Route>
-            <Route>
-              <Redirect to="/dashboard" replace />
-            </Route>
-          </Switch>
-        </Suspense>
+        <div
+          className="page-transition"
+          key={location.startsWith('/jobs/') ? '/dashboard' : location}
+        >
+          <Suspense
+            fallback={
+              <div className="skeleton-stack p-4">
+                <div className="skeleton-row" />
+                <div className="skeleton-row" />
+                <div className="skeleton-row" />
+              </div>
+            }
+          >
+            <Switch>
+              <Route path="/dashboard">
+                <DashboardPage />
+              </Route>
+              <Route path="/jobs/:jobId">
+                <DashboardPage />
+              </Route>
+              <Route path="/convert">
+                <ConvertPage />
+              </Route>
+              <Route path="/presets">
+                <PresetsPage />
+              </Route>
+              <Route path="/settings">
+                <SettingsPage />
+              </Route>
+              <Route>
+                <Redirect to="/dashboard" replace />
+              </Route>
+            </Switch>
+          </Suspense>
+        </div>
       </main>
 
       <footer className="app-footer">

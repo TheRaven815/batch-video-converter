@@ -525,6 +525,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/media/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scan Media Folder
+         * @description List video files inside a folder for batch folder conversion with per-file ignore.
+         */
+        get: operations["scan_media_folder_api_v1_media_scan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/media/subtitles": {
         parameters: {
             query?: never;
@@ -1130,12 +1150,57 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** MediaFolderScanResponse */
+        MediaFolderScanResponse: {
+            /** Root Key */
+            root_key: string;
+            /** Folder Path */
+            folder_path: string;
+            /**
+             * Recursive
+             * @default true
+             */
+            recursive: boolean;
+            /** Files */
+            files?: components["schemas"]["MediaScanFileDto"][];
+            /**
+             * Total Count
+             * @default 0
+             */
+            total_count: number;
+            /**
+             * Total Size Bytes
+             * @default 0
+             */
+            total_size_bytes: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
         /** MediaRootDto */
         MediaRootDto: {
             /** Key */
             key: string;
             /** Label */
             label: string;
+        };
+        /** MediaScanFileDto */
+        MediaScanFileDto: {
+            /** Name */
+            name: string;
+            /** Rel Path */
+            rel_path: string;
+            /** Folder */
+            folder: string;
+            /**
+             * Size Bytes
+             * @default 0
+             */
+            size_bytes: number;
+            /** Extension */
+            extension: string;
         };
         /** MediaStreamEntryDto */
         MediaStreamEntryDto: {
@@ -3648,6 +3713,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MediaBrowseResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scan_media_folder_api_v1_media_scan_get: {
+        parameters: {
+            query: {
+                root_key: string;
+                path?: string;
+                recursive?: boolean;
+                max_files?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaFolderScanResponse"];
                 };
             };
             /** @description Validation Error */

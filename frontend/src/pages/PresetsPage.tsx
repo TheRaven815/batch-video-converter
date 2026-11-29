@@ -5,18 +5,34 @@ import { useLocation } from 'wouter';
 import { SelectField } from '../components/ui';
 import { useAppContext } from '../context/AppContext';
 import { useI18n } from '../i18n';
-import type { ExportSettings } from '../models';
+import type { ExportProfile, ExportSettings } from '../models';
 import { audioOptions, defaultSettings } from '../utils/constants';
+import { deriveProfile } from '../utils/helpers';
 
 export default function PresetsPage() {
   const app = useAppContext();
   const { t } = useI18n();
   const [, navigate] = useLocation();
+  const audioCompatible = audioOptions[app.presetSettings.video_export].includes(
+    app.presetSettings.audio_export,
+  );
+
+  const activeProfile: ExportProfile = deriveProfile(
+    app.presetSettings.video_export,
+    app.presetSettings.profile,
+  );
+  const currentCodec =
+    app.presetSettings.video_export === 'webm'
+      ? 'vp9'
+      : activeProfile === 'h265_mp4'
+        ? 'h265'
+        : 'h264';
+
   const choices = {
     video_export: [
-      ['mp4', 'MP4 (H.264)'],
-      ['mkv', 'MKV (H.264)'],
-      ['webm', 'WebM (VP9)'],
+      ['mp4', 'MP4'],
+      ['mkv', 'MKV'],
+      ['webm', 'WebM'],
     ],
     audio_export: audioOptions[app.presetSettings.video_export].map(
       (option) =>
@@ -31,15 +47,18 @@ export default function PresetsPage() {
 
   return (
     <div className="form-container presets-page">
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight text-zinc-50">{t('presets.title')}</h1>
-        <p className="text-xs text-zinc-400 mt-1">{t('presets.subtitle')}</p>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">{t('presets.title')}</h1>
+          <p className="page-subtitle">{t('presets.subtitle')}</p>
+        </div>
       </div>
-      <div className="form-panel mb-6">
+
+      <div className="form-panel">
         <span className="form-section-title border-b pb-2">
           {app.editingPresetId ? t('presets.edit') : t('presets.create')}
         </span>
-        <div className="form-grid preset-identity-grid mt-4">
+        <div className="form-grid preset-identity-grid">
           <TextField
             label={t('presets.name')}
             value={app.presetName}
@@ -53,8 +72,9 @@ export default function PresetsPage() {
             onChange={app.setPresetDescription}
           />
         </div>
-        <span className="form-section-title border-b pb-2 mt-4">{t('presets.exportOptions')}</span>
-        <label className="form-toggle-row" htmlFor="preset-copy-video">
+
+        <span className="form-section-title border-b pb-2 mt-2">{t('presets.exportOptions')}</span>
+        <label className="form-toggle-row settings-toggle-row" htmlFor="preset-copy-video">
           <span className="form-toggle-info">
             <p>{t('convert.copyVideo')}</p>
             <p>{t('convert.copyVideoHelp')}</p>
@@ -76,7 +96,8 @@ export default function PresetsPage() {
             }
           />
         </label>
-        <div className="form-grid preset-options-grid mt-4">
+
+        <div className="form-grid preset-options-grid">
           <SelectField
             label={t('convert.videoFormat')}
             value={app.presetSettings.video_export}
@@ -87,8 +108,34 @@ export default function PresetsPage() {
                 return {
                   ...current,
                   video_export,
+                  profile: deriveProfile(video_export, current.profile),
                   ...(video_export === 'webm' ? { copy_video: false } : {}),
                 };
+              })
+            }
+          />
+          <SelectField
+            label={t('convert.videoCodec')}
+            value={currentCodec}
+            disabled={app.presetSettings.copy_video || app.presetSettings.video_export === 'webm'}
+            options={
+              app.presetSettings.video_export === 'webm'
+                ? [['vp9', t('convert.codecVp9')]]
+                : [
+                    ['h264', t('convert.codecH264')],
+                    ['h265', t('convert.codecH265')],
+                  ]
+            }
+            onChange={(codec) =>
+              app.setPresetSettings((current) => {
+                if (current.video_export === 'webm') return { ...current, profile: 'vp9_webm' };
+                const profile: ExportProfile =
+                  codec === 'h265'
+                    ? 'h265_mp4'
+                    : current.video_export === 'mkv'
+                      ? 'h264_mkv'
+                      : 'h264_mp4';
+                return { ...current, profile };
               })
             }
           />
@@ -103,13 +150,6 @@ export default function PresetsPage() {
               }))
             }
           />
-          {!audioOptions[app.presetSettings.video_export].includes(
-            app.presetSettings.audio_export,
-          ) && (
-            <p className="form-alert-error" role="alert">
-              {t('convert.incompatibleAudio')}
-            </p>
-          )}
           <SelectField
             label={t('convert.subtitles')}
             value={app.presetSettings.subtitle_export}
@@ -209,18 +249,21 @@ export default function PresetsPage() {
             }
           />
         </div>
-        <div className="pt-4 flex gap-2 justify-end">
-          <button className="btn btn-outline" onClick={app.resetPresetForm}>
+
+        {!audioCompatible && (
+          <p className="form-alert-error" role="alert">
+            {t('convert.incompatibleAudio')}
+          </p>
+        )}
+
+        <div className="pt-4 border-t flex gap-2 justify-end">
+          <button type="button" className="btn btn-outline" onClick={app.resetPresetForm}>
             {t('presets.clearForm')}
           </button>
           <button
+            type="button"
             className="btn btn-primary"
-            disabled={
-              !app.presetName.trim() ||
-              !audioOptions[app.presetSettings.video_export].includes(
-                app.presetSettings.audio_export,
-              )
-            }
+            disabled={!app.presetName.trim() || !audioCompatible}
             onClick={() => {
               app.savePreset();
               app.showToast(
@@ -235,49 +278,70 @@ export default function PresetsPage() {
       </div>
 
       <div className="presets-grid">
-        {app.presets.map((preset) => (
-          <div className="preset-card" key={preset.id}>
-            <div className="preset-header">
-              <span className="preset-badge">FFmpeg</span>
-              <span className="preset-type">{t('presets.custom')}</span>
-            </div>
-            <div className="preset-body">
-              <h4>{preset.name}</h4>
-              <p>{preset.description || t('presets.noDescription')}</p>
-              <div className="text-xs text-zinc-500 mt-2 font-mono">
-                {preset.settings.video_export}/{preset.settings.audio_export}
+        {app.presets.map((preset) => {
+          const codecLabel = preset.settings.copy_video
+            ? 'REMUX'
+            : preset.settings.video_export === 'webm'
+              ? 'VP9'
+              : preset.settings.profile === 'h265_mp4'
+                ? 'H.265'
+                : 'H.264';
+          return (
+            <div className="preset-card" key={preset.id}>
+              <div className="preset-header">
+                <span className="preset-badge">
+                  {preset.settings.video_export.toUpperCase()} · {codecLabel}
+                </span>
+                <span className="preset-type">{t('presets.custom')}</span>
+              </div>
+              <div className="preset-body">
+                <h4>{preset.name}</h4>
+                <p>{preset.description || t('presets.noDescription')}</p>
+                <div className="preset-chips">
+                  <span>{preset.settings.audio_export.toUpperCase()}</span>
+                  <span>{preset.settings.resolution}</span>
+                  {preset.settings.quality_crf !== null && (
+                    <span>CRF {preset.settings.quality_crf}</span>
+                  )}
+                </div>
+              </div>
+              <div className="mt-auto pt-4 flex gap-2 border-t">
+                <button
+                  type="button"
+                  className="btn btn-primary flex-grow justify-center"
+                  onClick={() => {
+                    const nextSettings = { ...defaultSettings, ...preset.settings };
+                    if (nextSettings.video_export === 'webm') nextSettings.copy_video = false;
+                    app.setSettings(nextSettings);
+                    navigate('/convert');
+                    app.showToast(t('presets.loaded', { name: preset.name }), 'info');
+                  }}
+                >
+                  {t('presets.apply')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => app.startEditPreset(preset)}
+                >
+                  {t('common.edit')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={() => app.deletePreset(preset.id)}
+                  aria-label={t('presets.deleteNamed', { name: preset.name })}
+                >
+                  <Trash2 size={14} />
+                </button>
               </div>
             </div>
-            <div className="mt-auto pt-4 flex gap-2 border-t border-zinc-800">
-              <button
-                className="btn btn-primary flex-grow justify-center"
-                onClick={() => {
-                  const nextSettings = { ...defaultSettings, ...preset.settings };
-                  if (nextSettings.video_export === 'webm') nextSettings.copy_video = false;
-                  app.setSettings(nextSettings);
-                  navigate('/convert');
-                  app.showToast(t('presets.loaded', { name: preset.name }), 'info');
-                }}
-              >
-                {t('presets.apply')}
-              </button>
-              <button className="btn btn-outline" onClick={() => app.startEditPreset(preset)}>
-                {t('common.edit')}
-              </button>
-              <button
-                className="btn btn-danger"
-                onClick={() => app.deletePreset(preset.id)}
-                aria-label={t('presets.deleteNamed', { name: preset.name })}
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
         <button type="button" className="preset-card preset-new" onClick={app.resetPresetForm}>
-          <Sliders size={24} className="text-zinc-500" />
-          <div className="text-sm font-medium text-zinc-300 mt-2">{t('presets.new')}</div>
-          <div className="text-xs text-zinc-500 mt-1">{t('presets.newHelp')}</div>
+          <Sliders size={22} className="text-muted" />
+          <div className="text-sm font-medium text-secondary mt-2">{t('presets.new')}</div>
+          <div className="text-xs text-muted mt-1">{t('presets.newHelp')}</div>
         </button>
       </div>
     </div>

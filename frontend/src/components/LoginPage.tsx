@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { authLogin, setAuthToken, getSetupStatus, completeSetup } from '../api';
 import { Video } from 'lucide-react';
+
+import { authLogin, completeSetup, getSetupStatus, setAuthToken } from '../api';
 import { useI18n } from '../i18n';
+import { ThemeSwitcher } from './ThemeSwitcher';
 
 type Mode = 'loading' | 'login' | 'setup';
 
 export function LoginPage({ onLogin }: { onLogin: () => void }) {
-  const { t } = useI18n();
+  const { language, t, toggleLanguage } = useI18n();
   const [mode, setMode] = useState<Mode>('loading');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -71,28 +73,39 @@ export function LoginPage({ onLogin }: { onLogin: () => void }) {
 
   return (
     <div className="login-wrapper">
-      <div className="login-card">
+      <div className="login-utility-bar">
+        <ThemeSwitcher />
+        <button
+          type="button"
+          className="btn btn-outline header-action language-action"
+          onClick={toggleLanguage}
+          aria-label={t('nav.changeLanguage')}
+        >
+          {language.toUpperCase()}
+        </button>
+      </div>
+
+      <div className="login-card page-transition">
         <div className="login-header-group">
-          <div className="brand-icon" style={{ padding: '0.75rem', marginBottom: '0.5rem' }}>
+          <div className="brand-icon login-brand-icon">
             <Video size={24} />
           </div>
-          <h2 className="text-lg font-semibold text-zinc-100" style={{ margin: 0 }}>
+          <h1 className="text-lg font-semibold text-zinc-100" style={{ margin: 0 }}>
             {t('app.name')}
-          </h2>
+          </h1>
           <p className="text-xs text-zinc-400" style={{ margin: 0 }}>
             {isSetup ? t('auth.firstSetup') : t('auth.secureAccess')}
           </p>
         </div>
 
         {mode === 'loading' ? (
-          <p className="text-xs text-zinc-500" style={{ textAlign: 'center', padding: '1rem 0' }}>
-            {t('auth.loading')}
-          </p>
+          <div className="skeleton-stack">
+            <div className="skeleton-row" />
+            <div className="skeleton-row" />
+            <p className="text-xs text-zinc-500 text-center">{t('auth.loading')}</p>
+          </div>
         ) : (
-          <form
-            onSubmit={handleSubmit}
-            style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}
-          >
+          <form onSubmit={handleSubmit} className="login-form">
             <div className="form-group">
               <label className="form-label" htmlFor="login-username">
                 {t('auth.username')}
@@ -145,37 +158,24 @@ export function LoginPage({ onLogin }: { onLogin: () => void }) {
             )}
 
             {error && (
-              <div
-                className="text-xs text-rose-400 p-2 border border-rose-900 rounded bg-rose-950/30"
-                role="alert"
-              >
+              <div className="form-alert-error" role="alert">
                 {error}
               </div>
             )}
 
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.75rem',
-                marginTop: '0.5rem',
-              }}
+            <button
+              type="submit"
+              className="btn btn-primary w-full justify-center"
+              disabled={loading}
             >
-              <button
-                type="submit"
-                className="btn btn-primary w-full justify-center"
-                disabled={loading}
-                style={{ padding: '0.5rem' }}
-              >
-                {loading
-                  ? isSetup
-                    ? t('auth.creatingAccount')
-                    : t('auth.signingIn')
-                  : isSetup
-                    ? t('auth.createAccount')
-                    : t('auth.signIn')}
-              </button>
-            </div>
+              {loading
+                ? isSetup
+                  ? t('auth.creatingAccount')
+                  : t('auth.signingIn')
+                : isSetup
+                  ? t('auth.createAccount')
+                  : t('auth.signIn')}
+            </button>
           </form>
         )}
       </div>

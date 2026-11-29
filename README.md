@@ -34,16 +34,16 @@ Source media stays read-only by default; an opt-in setting can write converted f
 ## Features
 
 - **Authentication**: JWT login with first-run setup screen, bcrypt passwords, short-lived tokens.
-- **Dark Theme UI**: Responsive dark theme, settings panel, density/theme preferences, multilingual (EN/TR).
-- Server-side media browser backed by configured `MEDIA_MOUNTS` roots (no client uploads required, but upload is also supported).
-- Batch job creation with validation and idempotent `Idempotency-Key` support.
-- FFmpeg worker with progress, telemetry (fps/speed/bitrate), log tail, timeline, graceful shutdown, and stale-job recovery.
-- Export controls for video container, audio handling, subtitle handling, and subtitle language selection — including multi-stream selection.
-- Output destination setting: the app outputs folder or next to the original file, with an optional delete-source-after-success switch (off by default).
-- Queue dashboard with filters, SSE + poll fallback, batch summaries, bulk actions (cancel/start/archive/delete), and recent outputs with download/preview.
-- MP4 repair tool (`ffmpeg -c copy -movflags +faststart`) for fragmented/corrupt MP4s.
-- Redis-backed queue/storage for Docker/production; SQLite-backed local queue for single-machine dev.
-- Docker multi-stage image that builds the frontend and ships FastAPI + FFmpeg.
+- **Modern Animated Multi-Theme UI**: Responsive interface with smooth top-layer dialogs, skeleton loaders, density controls, and multilingual support (EN/TR). Includes **7 built-in themes** (*Obsidian Studio*, *Daylight Crisp*, *Midnight Aurora*, *Amber Cinema*, *Nordic Frost*, *Sakura Dusk*, *Emerald Terminal*) plus OS *System* auto-switching and an interactive **Custom Theme Studio** with live WCAG contrast ratings and JSON import/export so users can build and share their own themes.
+- **Server-Side Media Browser & Full Folder Conversion**: Browse configured `MEDIA_MOUNTS` roots (or upload files directly), or click **Convert folder** on any directory to recursively scan all video files, inspect sizes/formats/subfolders, and selectively **ignore/exclude** individual files or subfolders before staging or queuing.
+- **Batch Queue & Idempotency**: Batch job creation with pre-flight validation and idempotent `Idempotency-Key` support.
+- **Optimized FFmpeg Conversion Engine**: Fast priority-aware dequeue (`high` → `normal` → `low`), zero idle SQLite writes in local mode, universal `yuv420p` H.264 output, VP9 `-cpu-used` preset mapping, `-nostdin` safety, destination-aware disk monitoring, bounded log size, hung-process kill escalation, graceful shutdown, and stale-job recovery.
+- **Export Controls**: Container (`MP4`, `MKV`, `WebM`), explicit video codec (`H.264`, `H.265/HEVC`, `VP9`), video stream copy (remux), audio handling (`copy`, `AAC`, `MP3`, `Opus`), subtitle embedding or separate SRT extraction with language/stream selection, and skip-existing-output toggle.
+- **Output Destination Setting**: Write to the app outputs folder or next to the original file, with an optional delete-source-after-success switch (off by default).
+- **Queue Dashboard**: Clickable metric filter tiles, SSE live updates + poll fallback, batch summaries, bulk actions (cancel/start/archive/delete), system resource/hardware-encoder telemetry, and recent outputs with bounded-concurrency thumbnails and preview/download.
+- **MP4 Repair Tool**: One-click remux (`ffmpeg -c copy -fflags +genpts -movflags +faststart`) for fragmented or non-seekable MP4s.
+- **Flexible Storage**: Redis-backed queue/storage for Docker/production; SQLite-backed local queue for single-machine dev.
+- **Docker Multi-Stage Image**: Builds the frontend in Node and ships FastAPI + FFmpeg in a slim non-root runtime image.
 
 ## Screenshots
 
@@ -625,7 +625,8 @@ Media and outputs (Bearer token required):
 
 - `GET /api/v1/media/roots` — configured roots.
 - `GET /api/v1/media/browse?root_key=...&path=...&q=...` — browse root-relative path.
-- `GET /api/v1/media/streams?root_key=...&path=...` — probe all streams (video/audio/subtitle) via ffprobe.
+- `GET /api/v1/media/scan?root_key=...&path=...&recursive=true&max_files=500` — recursively scan a folder for supported video files (with symlink/traversal protection and per-file sizes) for folder batch conversion.
+- `GET /api/v1/media/streams?root_key=...&path=...` — probe all streams (video/audio/subtitle) via ffprobe (concurrency-bounded).
 - `GET /api/v1/media/subtitles?root_key=...&path=...` — legacy subtitle probe (kept for compatibility).
 - `POST /api/v1/media/uploads` — multipart upload into `DATA_ROOT/input`.
 - `GET /api/v1/outputs` — list generated outputs in `DATA_ROOT/outputs`; files written next to source files are not listed.
@@ -704,17 +705,25 @@ OpenAPI schema is served at `/openapi.json`; frontend types are generated via `n
 
 1. Open `http://localhost:8765/` (or Vite dev URL `http://localhost:5173`).
 2. On first run, create the admin account in the setup screen (or log in with pre-provisioned `APP_USERNAME`/`APP_PASSWORD`).
-3. Browse server media roots and select files.
-4. Add selected files to the staging list; remove or re-select as needed.
+3. Browse server media roots and select individual files, **or click "Convert folder"** on the current folder or any subfolder to scan all video files and ignore/exclude specific items before staging or queuing.
+4. Add selected files to the staging list (or queue directly from the folder converter).
 5. Choose export settings:
-   - Video container: MP4, MKV, or WebM.
-   - Audio: copy, AAC, MP3, or Opus (with per-stream selection when available).
-   - Subtitle: none, embedded, or separate SRT.
-   - Subtitle language: auto-detected from selected media.
-6. Use **Streams** to pick specific audio/subtitle indexes; apply to all staged files if desired.
-7. Create jobs and monitor queue status, progress, batch summaries, worker health, and recent outputs.
-8. Use bulk actions (cancel/start/archive/delete) where eligible.
-9. Download completed outputs or use preview; repair broken MP4s via the MP4 Fix tool.
+   - Video format & codec: MP4 (`H.264` or `H.265/HEVC`), MKV (`H.264` or `H.265/HEVC`), or WebM (`VP9`), or enable **Copy video** to remux without re-encoding.
+   - Audio: copy, AAC, MP3, or Opus.
+   - Subtitle: none, embedded, or separate SRT, with auto-detected language options.
+   - Resolution, encoder preset, CRF/bitrate, hardware acceleration, retry count, queue priority, and skip-existing-output.
+6. Queue jobs and monitor live progress, speed/ETA, clickable metric filters, batch summaries, worker health, and recent outputs.
+7. Switch themes anytime from the header palette menu, or open **Settings → Appearance** to browse all 7 built-in themes and create, clone, import, or export custom JSON themes in the Theme Studio.
+8. Download or preview completed outputs, or repair fragmented MP4s via the collapsible MP4 Fix tool.
+
+## Custom Themes
+
+Themes use a versioned JSON schema (`schemaVersion: 1`) with 16 semantic color tokens, dark/light color scheme mode, and corner radius style (`sharp`, `balanced`, `rounded`).
+
+- Switch themes instantaneously via the palette menu in the top bar or **Settings → Appearance**.
+- Click **Create custom theme** (or clone any built-in theme) to edit tokens with live UI preview and WCAG contrast ratio readouts.
+- Use **Export JSON** / **Download `.json`** to share themes, and **Import JSON** to load community or custom themes.
+- Active theme IDs (including custom theme slugs) persist in `localStorage` and sync to `SystemSettings.ui.theme`.
 
 ## Test Commands
 
@@ -794,8 +803,9 @@ docker compose up --build
 |   `-- src/
 |       |-- api.ts                    # Typed API client
 |       |-- models.ts                 # Frontend types (mirrors Pydantic)
+|       |-- themes/                   # Built-in themes, registry, JSON import/export, ThemeContext
 |       |-- pages/                    # Dashboard, Convert, Presets, Settings
-|       |-- components/               # ui, LoginPage, SettingsPanel, etc.
+|       |-- components/               # ui, ModalDialog, FolderConvertModal, ThemeEditorModal, ThemeSwitcher, LoginPage, SettingsPanel
 |       |-- hooks/useServerState.ts   # React Query + SSE + polling
 |       |-- context/AppContext.tsx
 |       `-- utils/constants.ts, helpers.ts

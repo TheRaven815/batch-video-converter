@@ -8,6 +8,7 @@ import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ThemedToaster } from './components/ThemedToaster';
 import { I18nProvider } from './i18n';
+import { ThemeProvider } from './themes/ThemeContext';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -30,15 +31,17 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 createRoot(root).render(
   <React.StrictMode>
-    <I18nProvider>
-      <ErrorBoundary>
-        <QueryClientProvider client={queryClient}>
-          <Router hook={useHashLocation}>
-            <App />
-            <ThemedToaster />
-          </Router>
-        </QueryClientProvider>
-      </ErrorBoundary>
-    </I18nProvider>
+    <ThemeProvider>
+      <I18nProvider>
+        <ErrorBoundary>
+          <QueryClientProvider client={queryClient}>
+            <Router hook={useHashLocation}>
+              <App />
+              <ThemedToaster />
+            </Router>
+          </QueryClientProvider>
+        </ErrorBoundary>
+      </I18nProvider>
+    </ThemeProvider>
   </React.StrictMode>,
 );

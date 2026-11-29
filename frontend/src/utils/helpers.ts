@@ -47,10 +47,34 @@ export function formatEta(seconds?: number | null, language: AppLanguage = 'en')
   return `${prefix} ${minutes} ${language === 'tr' ? 'dk' : 'm'} ${secs} ${language === 'tr' ? 'sn' : 's'}`;
 }
 
-export function deriveProfile(videoExport: string): ExportProfile {
+export function deriveProfile(
+  videoExport: string,
+  preferredProfile?: ExportProfile | null,
+): ExportProfile {
   if (videoExport === 'webm') return 'vp9_webm';
+  if (preferredProfile === 'h265_mp4' && (videoExport === 'mp4' || videoExport === 'mkv')) {
+    return 'h265_mp4';
+  }
   if (videoExport === 'mkv') return 'h264_mkv';
   return 'h264_mp4';
+}
+
+export async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (!items.length) return;
+  const maxWorkers = Math.max(1, Math.min(limit, items.length));
+  let cursor = 0;
+  const runWorker = async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      await worker(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: maxWorkers }, () => runWorker()));
 }
 
 export function normalizeStatus(status: string): JobStatus {

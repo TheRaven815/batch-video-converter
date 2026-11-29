@@ -1,9 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, Copy, Download, Monitor, Palette, Pencil, Plus, Trash2 } from 'lucide-react';
 import { updateCredentials, getSystemSettings, updateSystemSettings, setAuthToken } from '../api';
 import type { SystemSettings } from '../models';
 import { audioOptions, defaultSettings, subtitleOptions, videoOptions } from '../utils/constants';
 import { useI18n } from '../i18n';
+import { useTheme } from '../themes/ThemeContext';
+import { exportThemeJson } from '../themes/registry';
+import type { ThemeDefinition } from '../themes/types';
+import { ThemeEditorModal } from './ThemeEditorModal';
 
 const defaultSystemSettings: SystemSettings = {
   worker_concurrency: 1,
@@ -45,10 +50,13 @@ export function SettingsPanel({
   showToast: (msg: string, type: 'success' | 'error' | 'info') => void;
 }) {
   const { t } = useI18n();
+  const themeCtx = useTheme();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [themeEditorOpen, setThemeEditorOpen] = useState(false);
+  const [editingTheme, setEditingTheme] = useState<ThemeDefinition | null>(null);
 
   const [systemSettings, setSystemSettings] = useState<SystemSettings>(defaultSystemSettings);
   const queryClient = useQueryClient();
@@ -62,13 +70,9 @@ export function SettingsPanel({
       queryClient.setQueryData(['server', 'settings'], saved);
       setSystemSettings(saved);
       showToast(t('settings.updated'), 'success');
-      const theme =
-        saved.ui.theme === 'system'
-          ? window.matchMedia('(prefers-color-scheme: light)').matches
-            ? 'light'
-            : 'dark'
-          : saved.ui.theme;
-      document.documentElement.dataset.theme = theme;
+      if (saved.ui?.theme) {
+        themeCtx.selectTheme(saved.ui.theme);
+      }
       document.documentElement.dataset.density = saved.ui.density;
       window.dispatchEvent(
         new CustomEvent<SystemSettings>('video-converter:settings-updated', { detail: saved }),
@@ -273,7 +277,10 @@ export function SettingsPanel({
                   </p>
                 )}
               </div>
-              <label className="form-toggle-row settings-toggle-row" htmlFor="delete-source-after-success">
+              <label
+                className="form-toggle-row settings-toggle-row"
+                htmlFor="delete-source-after-success"
+              >
                 <span className="form-toggle-info">
                   <p>{t('settings.deleteSourceAfterSuccess')}</p>
                   <p>{t('settings.deleteSourceAfterSuccessHelp')}</p>
@@ -608,33 +615,199 @@ export function SettingsPanel({
             </div>
           </section>
 
-          <section className="settings-section" aria-labelledby="appearance-settings-title">
-            <span className="form-section-title" id="appearance-settings-title">
-              {t('settings.appearance')}
-            </span>
-            <div className="form-grid settings-mini-grid">
-              <div className="form-group">
-                <label className="form-label" htmlFor="ui-theme">
-                  {t('settings.theme')}
-                </label>
-                <select
-                  id="ui-theme"
-                  className="form-input"
-                  value={systemSettings.ui.theme}
-                  onChange={(event) =>
-                    patchSettings({
-                      ui: {
-                        ...systemSettings.ui,
-                        theme: event.target.value as SystemSettings['ui']['theme'],
-                      },
-                    })
-                  }
-                >
-                  <option value="dark">{t('settings.themeDark')}</option>
-                  <option value="light">{t('settings.themeLight')}</option>
-                  <option value="system">{t('settings.themeSystem')}</option>
-                </select>
+          <section
+            className="settings-section settings-section-wide"
+            aria-labelledby="appearance-settings-title"
+          >
+            <div className="settings-section-header">
+              <div>
+                <span className="form-section-title" id="appearance-settings-title">
+                  {t('settings.appearance')} — {t('theme.galleryTitle')}
+                </span>
+                <p className="settings-help">{t('theme.galleryHelp')}</p>
               </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    setEditingTheme(null);
+                    setThemeEditorOpen(true);
+                  }}
+                >
+                  <Plus size={14} />
+                  <span>{t('theme.createNew')}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="theme-gallery-grid">
+              <button
+                type="button"
+                className={`theme-card ${themeCtx.activeThemeId === 'system' ? 'active' : ''}`}
+                onClick={() => {
+                  themeCtx.selectTheme('system');
+                  patchSettings({ ui: { ...systemSettings.ui, theme: 'system' } });
+                }}
+              >
+                <div className="theme-card-preview theme-card-preview-system">
+                  <Monitor size={20} />
+                </div>
+                <div className="theme-card-body">
+                  <div className="theme-card-title-row">
+                    <span className="theme-card-name">{t('theme.systemOption')}</span>
+                    {themeCtx.activeThemeId === 'system' && (
+                      <span className="theme-active-chip">
+                        <Check size={11} />
+                        <span>{t('theme.activeBadge')}</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="theme-card-desc">{t('settings.themeSystem')}</p>
+                </div>
+              </button>
+
+              {themeCtx.allThemes.map((theme) => {
+                const isActive = themeCtx.activeThemeId === theme.id;
+                const isCustom = !theme.builtin;
+                return (
+                  <div
+                    key={theme.id}
+                    className={`theme-card ${isActive ? 'active' : ''}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      themeCtx.selectTheme(theme.id);
+                      patchSettings({ ui: { ...systemSettings.ui, theme: theme.id } });
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        themeCtx.selectTheme(theme.id);
+                        patchSettings({ ui: { ...systemSettings.ui, theme: theme.id } });
+                      }
+                    }}
+                  >
+                    <div
+                      className="theme-card-preview"
+                      style={{
+                        backgroundColor: theme.tokens.canvas,
+                        borderColor: theme.tokens.border,
+                      }}
+                    >
+                      <div
+                        className="theme-mini-bar"
+                        style={{
+                          backgroundColor: theme.tokens.surface,
+                          borderBottomColor: theme.tokens.border,
+                        }}
+                      >
+                        <span style={{ backgroundColor: theme.tokens.danger }} />
+                        <span style={{ backgroundColor: theme.tokens.warning }} />
+                        <span style={{ backgroundColor: theme.tokens.success }} />
+                      </div>
+                      <div className="theme-mini-body">
+                        <div
+                          className="theme-mini-surface"
+                          style={{
+                            backgroundColor: theme.tokens.surface,
+                            borderColor: theme.tokens.border,
+                          }}
+                        >
+                          <div
+                            className="theme-mini-line"
+                            style={{ backgroundColor: theme.tokens.textPrimary, width: '62%' }}
+                          />
+                          <div
+                            className="theme-mini-line"
+                            style={{ backgroundColor: theme.tokens.textMuted, width: '40%' }}
+                          />
+                          <div
+                            className="theme-mini-accent"
+                            style={{ backgroundColor: theme.tokens.accent }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="theme-card-body">
+                      <div className="theme-card-title-row">
+                        <span className="theme-card-name truncate">{theme.name}</span>
+                        {isActive ? (
+                          <span className="theme-active-chip">
+                            <Check size={11} />
+                            <span>{t('theme.activeBadge')}</span>
+                          </span>
+                        ) : isCustom ? (
+                          <span className="theme-custom-chip">{t('theme.customBadge')}</span>
+                        ) : null}
+                      </div>
+                      <p className="theme-card-desc truncate">
+                        {theme.description ||
+                          (theme.mode === 'light' ? t('theme.modeLight') : t('theme.modeDark'))}
+                      </p>
+                      <div
+                        className="theme-card-actions"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          className="btn-icon theme-card-btn"
+                          title={isCustom ? t('common.edit') : t('theme.cloneTheme')}
+                          aria-label={isCustom ? t('common.edit') : t('theme.cloneTheme')}
+                          onClick={() => {
+                            setEditingTheme(theme);
+                            setThemeEditorOpen(true);
+                          }}
+                        >
+                          {isCustom ? <Pencil size={12} /> : <Copy size={12} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon theme-card-btn"
+                          title={t('theme.exportJson')}
+                          aria-label={t('theme.exportJson')}
+                          onClick={() => {
+                            const blob = new Blob([exportThemeJson(theme)], {
+                              type: 'application/json',
+                            });
+                            const url = URL.createObjectURL(blob);
+                            const link = document.createElement('a');
+                            link.href = url;
+                            link.download = `${theme.id}.theme.json`;
+                            document.body.appendChild(link);
+                            link.click();
+                            link.remove();
+                            URL.revokeObjectURL(url);
+                          }}
+                        >
+                          <Download size={12} />
+                        </button>
+                        {isCustom && (
+                          <button
+                            type="button"
+                            className="btn-icon theme-card-btn"
+                            title={t('common.delete')}
+                            aria-label={t('common.delete')}
+                            onClick={() => {
+                              themeCtx.deleteCustomTheme(theme.id);
+                              if (systemSettings.ui.theme === theme.id) {
+                                patchSettings({ ui: { ...systemSettings.ui, theme: 'dark' } });
+                              }
+                              showToast(t('theme.deletedToast'), 'info');
+                            }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="form-grid settings-mini-grid">
               <div className="form-group">
                 <label className="form-label" htmlFor="ui-density">
                   {t('settings.density')}
@@ -643,18 +816,28 @@ export function SettingsPanel({
                   id="ui-density"
                   className="form-input"
                   value={systemSettings.ui.density}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const density = event.target.value as SystemSettings['ui']['density'];
+                    document.documentElement.dataset.density = density;
                     patchSettings({
                       ui: {
                         ...systemSettings.ui,
-                        density: event.target.value as SystemSettings['ui']['density'],
+                        density,
                       },
-                    })
-                  }
+                    });
+                  }}
                 >
                   <option value="comfortable">{t('settings.densityComfortable')}</option>
                   <option value="compact">{t('settings.densityCompact')}</option>
                 </select>
+              </div>
+              <div className="form-group">
+                <span className="form-label">{t('theme.switcherTitle')}</span>
+                <div className="theme-active-summary">
+                  <Palette size={14} className="text-accent" />
+                  <span className="text-xs text-secondary">{themeCtx.resolvedTheme.name}</span>
+                  <span className="text-2xs font-mono text-muted">({themeCtx.activeThemeId})</span>
+                </div>
               </div>
             </div>
           </section>
@@ -730,6 +913,18 @@ export function SettingsPanel({
           </div>
         </form>
       </details>
+
+      <ThemeEditorModal
+        open={themeEditorOpen}
+        initialTheme={editingTheme}
+        onClose={() => setThemeEditorOpen(false)}
+        onSave={(savedTheme) => {
+          const persisted = themeCtx.saveCustomTheme(savedTheme);
+          patchSettings({ ui: { ...systemSettings.ui, theme: persisted.id } });
+          showToast(t('theme.savedToast', { name: persisted.name }), 'success');
+        }}
+        onToast={showToast}
+      />
     </div>
   );
 }

@@ -446,9 +446,22 @@ class AsyncJobRepository:
     # -- worker-facing operations (sync facade delegates here) ---------------
 
     async def dequeue(self, timeout: int = 5) -> str | None:
-        """Atomically move the next job id to the processing list."""
+        """Atomically move the next job id to the processing list.
+
+        Checks high -> normal -> low non-blockingly first so queued normal/low
+        jobs are dispatched immediately instead of waiting behind empty higher
+        priority queues.
+        """
+        queues = (HIGH_PRIORITY_QUEUE_NAME, QUEUE_NAME, LOW_PRIORITY_QUEUE_NAME)
+        lmove = getattr(self.storage, "lmove", None)
+        if lmove is not None:
+            for queue in queues:
+                job_id = await lmove(queue, PROCESSING_QUEUE_NAME, "LEFT", "RIGHT")
+                if job_id:
+                    return str(job_id)
+
         per_queue_timeout = max(1, timeout // 3)
-        for queue in (HIGH_PRIORITY_QUEUE_NAME, QUEUE_NAME, LOW_PRIORITY_QUEUE_NAME):
+        for queue in queues:
             job_id = await self.storage.blmove(
                 queue, PROCESSING_QUEUE_NAME, per_queue_timeout, "LEFT", "RIGHT"
             )

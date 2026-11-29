@@ -35,6 +35,7 @@ export interface AppContextValue {
   setSettings: Dispatch<SetStateAction<ExportSettings>>;
   submitting: boolean;
   submitBatch: () => Promise<void>;
+  submitFilesBatch: (files: StagedServerFile[]) => Promise<boolean>;
   jobs: JobRecord[];
   filteredJobs: JobRecord[];
   jobsLoading: boolean;

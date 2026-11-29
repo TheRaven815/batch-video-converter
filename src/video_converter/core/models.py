@@ -334,6 +334,24 @@ class MediaBrowseResponse(BaseModel):
     next_cursor: Optional[str] = None
 
 
+class MediaScanFileDto(BaseModel):
+    name: str
+    rel_path: str
+    folder: str
+    size_bytes: int = Field(default=0, ge=0)
+    extension: str
+
+
+class MediaFolderScanResponse(BaseModel):
+    root_key: str
+    folder_path: str
+    recursive: bool = True
+    files: list[MediaScanFileDto] = Field(default_factory=list)
+    total_count: int = Field(default=0, ge=0)
+    total_size_bytes: int = Field(default=0, ge=0)
+    truncated: bool = False
+
+
 class MediaSubtitleTrackDto(BaseModel):
     index: int
     language: str
@@ -400,7 +418,7 @@ class DiskSafetySettings(BaseModel):
 
 
 class UiPreferences(BaseModel):
-    theme: str = Field(default="dark", pattern="^(dark|light|system)$")
+    theme: str = Field(default="dark", min_length=1, max_length=64, pattern="^[a-z0-9][a-z0-9_-]{0,63}$")
     density: str = Field(default="comfortable", pattern="^(comfortable|compact)$")
 
 

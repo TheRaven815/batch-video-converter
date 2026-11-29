@@ -4,6 +4,7 @@ import asyncio
 import json
 import subprocess
 import time
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -11,11 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from video_converter.api.auth import get_current_user
 from video_converter.api.common import VIDEO_EXTENSIONS, runtime_media_roots_map
 from video_converter.api.errors import path_validation_error
-from video_converter.api.runtime import settings
 from video_converter.api.routes import _collect_browse_entries, _store_subtitle_probe
+from video_converter.api.runtime import settings
 from video_converter.core.models import (
     MediaBrowseResponse,
+    MediaFolderScanResponse,
     MediaRootDto,
+    MediaScanFileDto,
     MediaStreamEntryDto,
     MediaStreamsProbeResponse,
     MediaSubtitleProbeResponse,
@@ -25,6 +28,9 @@ from video_converter.core.path_validation import SourcePathTraversalError
 from video_converter.core.path_validation import validate_source_path as _validate_source_path
 
 router = APIRouter()
+# Bound concurrent ffprobe invocations so bulk staging/folder workflows cannot
+# overwhelm CPU/IO on Raspberry Pi or small VPS hosts.
+_PROBE_SEMAPHORE = asyncio.Semaphore(4)
 
 # ---------------------------------------------------------------------------
 # New: GET /api/v1/media/streams — ffprobe all streams (video/audio/subtitle)
@@ -138,14 +144,15 @@ async def probe_media_streams(
         str(resolved),
     ]
     try:
-        proc = await asyncio.to_thread(
-            subprocess.run,
-            ffprobe_cmd,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
+        async with _PROBE_SEMAPHORE:
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                ffprobe_cmd,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
     except subprocess.TimeoutExpired as exc:
         raise HTTPException(status_code=504, detail="ffprobe timed out") from exc
     except OSError as exc:
@@ -263,6 +270,143 @@ async def browse_media_root(
         current_path=normalized_current,
         entries=entries,
         next_cursor=str(next_cursor) if next_cursor is not None else None,
+    )
+
+
+def _scan_folder_videos(
+    root_path: Path,
+    target: Path,
+    *,
+    recursive: bool,
+    max_files: int,
+) -> tuple[list[MediaScanFileDto], int, bool]:
+    """Scan *target* for supported video files without escaping *root_path*."""
+    resolved_root = root_path.resolve()
+    resolved_target = target.resolve()
+    files: list[MediaScanFileDto] = []
+    total_size = 0
+    truncated = False
+    visited_dirs: set[tuple[int, int]] = set()
+
+    stack: list[Path] = [resolved_target]
+    while stack:
+        current_dir = stack.pop()
+        try:
+            dir_stat = current_dir.stat()
+            dir_key = (dir_stat.st_dev, dir_stat.st_ino)
+            if dir_key in visited_dirs:
+                continue
+            visited_dirs.add(dir_key)
+            children = sorted(
+                current_dir.iterdir(),
+                key=lambda item: (not item.is_dir(), item.name.lower()),
+            )
+        except OSError:
+            continue
+
+        subdirs: list[Path] = []
+        for child in children:
+            if child.name.startswith("."):
+                continue
+            try:
+                resolved_child = child.resolve()
+                if not resolved_child.is_relative_to(resolved_root):
+                    continue
+            except (OSError, RuntimeError):
+                continue
+
+            if child.is_dir():
+                if recursive:
+                    subdirs.append(resolved_child)
+                continue
+
+            ext = child.suffix.lower()
+            if ext not in VIDEO_EXTENSIONS:
+                continue
+
+            if len(files) >= max_files:
+                truncated = True
+                return files, total_size, truncated
+
+            try:
+                size_bytes = child.stat().st_size
+            except OSError:
+                continue
+
+            rel_path = resolved_child.relative_to(resolved_root).as_posix()
+            try:
+                rel_to_target = resolved_child.parent.relative_to(resolved_target).as_posix()
+                folder = "" if rel_to_target == "." else rel_to_target
+            except ValueError:
+                folder = ""
+
+            files.append(
+                MediaScanFileDto(
+                    name=child.name,
+                    rel_path=rel_path,
+                    folder=folder,
+                    size_bytes=max(0, int(size_bytes)),
+                    extension=ext.lstrip("."),
+                )
+            )
+            total_size += max(0, int(size_bytes))
+
+        # Push subdirs in reverse so alphabetical order is preserved on pop()
+        for subdir in reversed(subdirs):
+            stack.append(subdir)
+
+    files.sort(key=lambda item: (item.folder.lower(), item.name.lower()))
+    return files, total_size, truncated
+
+
+@router.get(
+    "/api/v1/media/scan",
+    response_model=MediaFolderScanResponse,
+    dependencies=[Depends(get_current_user)],
+)
+async def scan_media_folder(
+    root_key: Annotated[str, Query(min_length=1, max_length=64)],
+    path: Annotated[str, Query(max_length=2048)] = "",
+    recursive: bool = True,
+    max_files: Annotated[int, Query(ge=1, le=2000)] = 500,
+) -> MediaFolderScanResponse:
+    """List video files inside a folder for batch folder conversion with per-file ignore."""
+    root_map = runtime_media_roots_map()
+    root = root_map.get(root_key)
+    if root is None:
+        raise HTTPException(status_code=404, detail="Media root not found")
+
+    resolved_root = root.path.resolve()
+    target = (resolved_root / path).resolve()
+    try:
+        target.relative_to(resolved_root)
+    except ValueError as exc:
+        raise path_validation_error(
+            SourcePathTraversalError("Invalid path"), status_code=400
+        ) from exc
+
+    if not target.exists() or not target.is_dir():
+        raise HTTPException(status_code=404, detail="Directory not found")
+
+    files, total_size_bytes, truncated = await asyncio.to_thread(
+        _scan_folder_videos,
+        resolved_root,
+        target,
+        recursive=recursive,
+        max_files=max_files,
+    )
+    normalized_folder = target.relative_to(resolved_root).as_posix()
+    if normalized_folder == ".":
+        normalized_folder = ""
+
+    return MediaFolderScanResponse(
+        root_key=root.key,
+        folder_path=normalized_folder,
+        recursive=recursive,
+        files=files,
+        total_count=len(files),
+        total_size_bytes=total_size_bytes,
+        truncated=truncated,
     )
 
 

@@ -40,6 +40,8 @@ export type MediaBrowseEntryDto = Omit<Schemas['MediaBrowseEntryDto'], 'type'> &
 export type MediaBrowseResponse = Omit<Schemas['MediaBrowseResponse'], 'entries'> & {
   entries: MediaBrowseEntryDto[];
 };
+export type MediaScanFileDto = Schemas['MediaScanFileDto'];
+export type MediaFolderScanResponse = Schemas['MediaFolderScanResponse'];
 export type MediaSubtitleTrackDto = Schemas['MediaSubtitleTrackDto'];
 export type MediaSubtitleProbeResponse = Schemas['MediaSubtitleProbeResponse'];
 export type MediaStreamEntryDto = Schemas['MediaStreamEntryDto'];
@@ -89,6 +91,7 @@ export interface StagedServerFile {
 }
 
 export interface ExportSettings {
+  profile?: ExportProfile;
   video_export: VideoExport;
   copy_video: boolean;
   audio_export: AudioExport;
@@ -118,7 +121,7 @@ export interface JobFilters {
   includeArchived: boolean;
 }
 
-export type UiTheme = 'dark' | 'light' | 'system';
+export type UiTheme = string;
 export type UiDensity = 'comfortable' | 'compact';
 export type DefaultExportSettings = Schemas['DefaultExportSettings'];
 export type AutoCleanupSettings = Schemas['AutoCleanupSettings'];

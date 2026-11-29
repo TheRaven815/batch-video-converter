@@ -7,9 +7,11 @@ export default function SettingsPage() {
   const { t } = useI18n();
   return (
     <div className="form-container settings-page">
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight text-zinc-50">{t('settings.title')}</h1>
-        <p className="text-xs text-zinc-400 mt-1">{t('settings.subtitle')}</p>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">{t('settings.title')}</h1>
+          <p className="page-subtitle">{t('settings.subtitle')}</p>
+        </div>
       </div>
       <div className="form-panel">
         <SettingsPanel showToast={showToast} />

@@ -93,6 +93,9 @@ from video_converter.api.routes import (  # noqa: E402
 )
 
 logger = logging.getLogger("api")
+# Bound concurrent thumbnail FFmpeg subprocesses so opening the dashboard with
+# many uncached outputs cannot spawn a stampede of FFmpeg processes on a Pi/VPS.
+_THUMBNAIL_SEMAPHORE = asyncio.Semaphore(2)
 router = APIRouter(
     responses={
         400: {"model": StructuredErrorResponse, "description": "Bad request"},
@@ -200,37 +203,46 @@ async def output_thumbnail(filename: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="Output not found")
     thumbnail = _thumbnail_path(filename)
     if not thumbnail.exists() or thumbnail.stat().st_mtime < output_path.stat().st_mtime:
-        temp_thumbnail = thumbnail.with_name(f"{thumbnail.name}.{uuid.uuid4().hex}.tmp.jpg")
-        process = await asyncio.create_subprocess_exec(
-            "ffmpeg",
-            "-y",
-            "-ss",
-            "00:00:01",
-            "-i",
-            str(output_path),
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale=480:-2",
-            str(temp_thumbnail),
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        try:
-            return_code = await asyncio.wait_for(process.wait(), timeout=30)
-        except TimeoutError as exc:
-            process.kill()
-            await process.wait()
-            temp_thumbnail.unlink(missing_ok=True)
-            raise HTTPException(status_code=504, detail="Thumbnail generation timed out") from exc
-        except BaseException:
-            temp_thumbnail.unlink(missing_ok=True)
-            raise
-        if return_code != 0 or not temp_thumbnail.exists():
-            temp_thumbnail.unlink(missing_ok=True)
-            raise HTTPException(status_code=500, detail="Thumbnail generation failed")
-        # Publish atomically so concurrent readers never see a half-written JPEG.
-        os.replace(temp_thumbnail, thumbnail)
+        async with _THUMBNAIL_SEMAPHORE:
+            if not thumbnail.exists() or thumbnail.stat().st_mtime < output_path.stat().st_mtime:
+                temp_thumbnail = thumbnail.with_name(
+                    f"{thumbnail.name}.{uuid.uuid4().hex}.tmp.jpg"
+                )
+                process = await asyncio.create_subprocess_exec(
+                    "ffmpeg",
+                    "-nostdin",
+                    "-y",
+                    "-threads",
+                    "1",
+                    "-ss",
+                    "00:00:01",
+                    "-i",
+                    str(output_path),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=480:-2",
+                    str(temp_thumbnail),
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                try:
+                    return_code = await asyncio.wait_for(process.wait(), timeout=30)
+                except TimeoutError as exc:
+                    process.kill()
+                    await process.wait()
+                    temp_thumbnail.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=504, detail="Thumbnail generation timed out"
+                    ) from exc
+                except BaseException:
+                    temp_thumbnail.unlink(missing_ok=True)
+                    raise
+                if return_code != 0 or not temp_thumbnail.exists():
+                    temp_thumbnail.unlink(missing_ok=True)
+                    raise HTTPException(status_code=500, detail="Thumbnail generation failed")
+                # Publish atomically so concurrent readers never see a half-written JPEG.
+                os.replace(temp_thumbnail, thumbnail)
     return FileResponse(thumbnail, media_type="image/jpeg")
 
 

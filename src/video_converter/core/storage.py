@@ -430,6 +430,18 @@ class LocalFileStore:
                 return None
             time.sleep(0.25)
 
+    def lmove(
+        self,
+        first_list: str,
+        second_list: str,
+        src: str = "LEFT",
+        dest: str = "RIGHT",
+    ) -> str | None:
+        """Non-blocking atomic move between lists, matching Redis LMOVE."""
+        if src != "LEFT" or dest != "RIGHT":
+            raise ValueError("LocalFileStore.lmove only supports src=LEFT, dest=RIGHT")
+        return self._move_left_to_right(first_list, second_list)
+
     def blmove(
         self,
         first_list: str,
@@ -456,6 +468,10 @@ class LocalFileStore:
 
     def _move_left_to_right(self, first_list: str, second_list: str) -> str | None:
         with self._lock, self._connect() as conn:
+            # Fast read-only empty check avoids BEGIN IMMEDIATE write locks and
+            # unnecessary SQLite WAL writes while the worker polls idle queues.
+            if self._read_list_length(conn, first_list) == 0:
+                return None
             self._begin_write(conn)
             try:
                 first_length = self._list_length(conn, first_list)
@@ -683,6 +699,7 @@ for _method_name in (
     "scard",
     "smembers",
     "blpop",
+    "lmove",
     "blmove",
     "_execute_pipeline",
 ):

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import type {
   BatchSummaryDto,
   JobStatus,
@@ -20,8 +20,11 @@ import {
   FileText,
   Search,
   XCircle,
+  AlertTriangle,
+  RotateCcw,
 } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
+import { ModalDialog } from './ModalDialog';
 
 export function HealthPill({ label, ok, meta }: { label: string; ok: boolean; meta?: string }) {
   const { t } = useI18n();
@@ -166,41 +169,29 @@ export function ConfirmDialog({
   onCancel: () => void;
 }) {
   const { t } = useI18n();
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(open, dialogRef);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onCancel]);
-
-  if (!open) return null;
+  const titleId = useId();
 
   return (
-    <div className="modal-overlay" onClick={onCancel}>
-      <div
-        className="modal-card"
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="modal-title">{title}</h3>
+    <ModalDialog open={open} onClose={onCancel} labelledBy={titleId} size="sm">
+      <div className="modal-card">
+        <h1 id={titleId} className="modal-title">
+          {title}
+        </h1>
         <p className="modal-body">{body}</p>
         <div className="modal-actions">
-          <button className="btn btn-outline" onClick={onCancel} autoFocus>
+          <button type="button" className="btn btn-outline" onClick={onCancel} autoFocus>
             {t('common.cancel')}
           </button>
-          <button className={danger ? 'btn btn-danger' : 'btn btn-primary'} onClick={onConfirm}>
+          <button
+            type="button"
+            className={danger ? 'btn btn-danger' : 'btn btn-primary'}
+            onClick={onConfirm}
+          >
             {confirmLabel ?? t('common.delete')}
           </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }
 
@@ -539,43 +530,56 @@ export function SystemResourcesPanel({
   workerHealth: WorkerHealthResponse | null;
 }) {
   const { t } = useI18n();
-  const cpuPercent = workerHealth?.cpu_percent ?? 0;
-  const diskPercent = workerHealth?.disk_used_percent ?? 0;
+  const cpuPercent = Math.round(workerHealth?.cpu_percent ?? 0);
+  const diskPercent = Math.round(workerHealth?.disk_used_percent ?? 0);
+  const runningJobs = workerHealth?.running_jobs ?? 0;
+  const effectiveConcurrency = Math.max(1, workerHealth?.effective_worker_concurrency ?? 1);
+  const activeRatio = Math.min((runningJobs / effectiveConcurrency) * 100, 100);
+  const hwEncoders = workerHealth?.hardware_encoders ?? [];
 
   return (
     <div className="sidebar-panel">
       <div className="sidebar-header">
         <span className="sidebar-title">
-          <Cpu size={14} className="text-zinc-400" />
+          <Cpu size={14} className="text-muted" />
           <span>{t('resources.title')}</span>
         </span>
         {!workerHealth ? (
-          <span className="text-xs font-mono text-zinc-500">{t('common.offline')}</span>
+          <span className="text-xs font-mono text-muted">{t('common.offline')}</span>
         ) : cpuPercent > 85 ? (
-          <span className="text-xs font-mono text-rose-500">{t('resources.highLoad')}</span>
+          <span className="text-xs font-mono text-danger">{t('resources.highLoad')}</span>
         ) : cpuPercent > 50 ? (
-          <span className="text-xs font-mono text-amber-500">{t('resources.moderate')}</span>
+          <span className="text-xs font-mono text-warning">{t('resources.moderate')}</span>
         ) : (
-          <span className="text-xs font-mono text-emerald-500">{t('resources.stable')}</span>
+          <span className="text-xs font-mono text-success">{t('resources.stable')}</span>
         )}
       </div>
 
       <div className="resource-item">
         <div className="resource-label">
           <span>{t('resources.cpu')}</span>
-          <span className="font-mono">{cpuPercent}%</span>
+          <span className="font-mono tabular-nums">{cpuPercent}%</span>
         </div>
         <div className="resource-track">
           <div
             className="resource-fill"
-            style={{ width: `${cpuPercent}%`, backgroundColor: 'var(--brand-500)' }}
-          ></div>
+            style={{
+              width: `${cpuPercent}%`,
+              backgroundColor:
+                cpuPercent > 85
+                  ? 'var(--danger)'
+                  : cpuPercent > 60
+                    ? 'var(--warning)'
+                    : 'var(--accent)',
+            }}
+          />
         </div>
       </div>
+
       <div className="resource-item">
         <div className="resource-label">
           <span>{t('resources.disk')}</span>
-          <span className="font-mono">
+          <span className="font-mono tabular-nums">
             {t('resources.free', {
               value: formatBytes(workerHealth?.disk_free_bytes ?? 0),
             })}
@@ -586,31 +590,48 @@ export function SystemResourcesPanel({
             className="resource-fill"
             style={{
               width: `${diskPercent}%`,
-              backgroundColor: diskPercent > 90 ? 'var(--rose-500)' : 'var(--emerald-500)',
+              backgroundColor: diskPercent > 90 ? 'var(--danger)' : 'var(--success)',
             }}
           />
         </div>
-      </div>
-      <div className="resource-label">
-        <span>{t('resources.workerHeartbeat')}</span>
-        <span className={workerHealth?.worker_online ? 'text-emerald-400' : 'text-rose-400'}>
-          {workerHealth?.worker_online ? t('common.online') : t('common.offline')}
-        </span>
       </div>
 
       <div className="resource-item">
         <div className="resource-label">
           <span>{t('resources.activeJobs')}</span>
-          <span className="font-mono">{workerHealth?.running_jobs || 0}</span>
+          <span className="font-mono tabular-nums">
+            {runningJobs} / {effectiveConcurrency}
+          </span>
         </div>
         <div className="resource-track">
           <div
             className="resource-fill"
             style={{
-              width: `${Math.min(((workerHealth?.running_jobs || 0) / 4) * 100, 100)}%`,
-              backgroundColor: 'var(--zinc-500)',
+              width: `${activeRatio}%`,
+              backgroundColor: 'var(--info)',
             }}
-          ></div>
+          />
+        </div>
+      </div>
+
+      <div className="resource-kv-list">
+        <div className="resource-label">
+          <span>{t('resources.queueDepth')}</span>
+          <span className="font-mono tabular-nums text-secondary">
+            {workerHealth?.queue_depth ?? 0}
+          </span>
+        </div>
+        <div className="resource-label">
+          <span>{t('resources.workerHeartbeat')}</span>
+          <span className={workerHealth?.worker_online ? 'text-success' : 'text-danger'}>
+            {workerHealth?.worker_online ? t('common.online') : t('common.offline')}
+          </span>
+        </div>
+        <div className="resource-label">
+          <span>{t('resources.hwEncoders')}</span>
+          <span className="font-mono text-secondary truncate">
+            {hwEncoders.length ? hwEncoders.join(', ') : t('resources.hwNone')}
+          </span>
         </div>
       </div>
     </div>
@@ -632,6 +653,14 @@ export function JobControls({
 }) {
   const { t } = useI18n();
   const statuses: JobStatus[] = ['queued', 'running', 'cancelled', 'completed', 'failed'];
+  const hasActiveFilters = Boolean(
+    filters.q ||
+    filters.status !== 'all' ||
+    filters.profile ||
+    filters.sourceType !== 'all' ||
+    filters.includeArchived,
+  );
+
   return (
     <div className="panel-toolbar">
       <div className="panel-filters">
@@ -654,8 +683,7 @@ export function JobControls({
           onChange={(e) =>
             setFilters((v) => ({ ...v, status: e.target.value as JobFilters['status'] }))
           }
-          className="form-input"
-          style={{ width: 'auto' }}
+          className="form-input toolbar-select"
           aria-label={t('job.filterStatus')}
         >
           <option value="all">{t('job.allStatuses')}</option>
@@ -669,14 +697,13 @@ export function JobControls({
         <select
           value={filters.profile}
           onChange={(e) => setFilters((v) => ({ ...v, profile: e.target.value }))}
-          className="form-input"
-          style={{ width: 'auto' }}
+          className="form-input toolbar-select"
           aria-label={t('job.filterProfile')}
         >
           <option value="">{t('job.allProfiles')}</option>
           <option value="h264_mp4">H.264 MP4</option>
           <option value="h264_mkv">H.264 MKV</option>
-          <option value="h265_mp4">H.265 MKV</option>
+          <option value="h265_mp4">H.265 / HEVC</option>
           <option value="vp9_webm">WebM VP9</option>
         </select>
 
@@ -685,8 +712,7 @@ export function JobControls({
           onChange={(e) =>
             setFilters((v) => ({ ...v, sort: e.target.value as JobFilters['sort'] }))
           }
-          className="form-input"
-          style={{ width: 'auto' }}
+          className="form-input toolbar-select"
           aria-label={t('job.sort')}
         >
           <option value="newest">{t('job.sortNewest')}</option>
@@ -694,50 +720,81 @@ export function JobControls({
           <option value="progress">{t('job.sortProgress')}</option>
         </select>
 
-        <label className="form-toggle-row" htmlFor="include-archived">
+        <label className="inline-toggle" htmlFor="include-archived">
           <input
             id="include-archived"
             type="checkbox"
+            className="form-checkbox"
             checked={filters.includeArchived}
             onChange={(e) => setFilters((v) => ({ ...v, includeArchived: e.target.checked }))}
           />
           <span>{t('job.showArchived')}</span>
         </label>
+
+        {hasActiveFilters && (
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() =>
+              setFilters({
+                q: '',
+                status: 'all',
+                sort: 'newest',
+                profile: '',
+                sourceType: 'all',
+                includeArchived: false,
+              })
+            }
+          >
+            <RotateCcw size={12} />
+            <span>{t('job.resetFilters')}</span>
+          </button>
+        )}
       </div>
 
       <div className="panel-actions">
+        {selectedCount > 0 && (
+          <span className="selected-count-pill font-mono tabular-nums">
+            {t('job.selectedCount', { count: selectedCount })}
+          </span>
+        )}
         <button
+          type="button"
           onClick={() => runBulkAction('start')}
           disabled={!selectedCount}
-          className="btn btn-outline"
+          className="btn btn-outline btn-sm"
         >
           {t('common.start')}
         </button>
         <button
+          type="button"
           onClick={() => runBulkAction('cancel')}
           disabled={!selectedCount}
-          className="btn btn-outline"
+          className="btn btn-outline btn-sm"
         >
           {t('common.cancel')}
         </button>
         <button
+          type="button"
           onClick={() => runBulkAction('archive')}
           disabled={!selectedCount}
-          className="btn btn-outline"
+          className="btn btn-outline btn-sm"
         >
           {t('common.archive')}
         </button>
         <button
+          type="button"
           onClick={() => setSelectedJobIds(new Set())}
           disabled={!selectedCount}
-          className="btn btn-outline"
+          className="btn btn-outline btn-sm"
         >
           {t('common.clear')}
         </button>
         <button
+          type="button"
           onClick={() => runBulkAction('delete')}
           disabled={!selectedCount}
-          className="btn btn-danger"
+          className="btn btn-danger btn-sm"
         >
           {t('job.deleteSelected')}
         </button>
@@ -765,7 +822,14 @@ export function JobList({
 }) {
   const { language, t } = useI18n();
   if (jobsLoading && !jobs.length) {
-    return <div className="p-8 text-center text-zinc-500">{t('job.loading')}</div>;
+    return (
+      <div className="skeleton-stack p-4" role="status" aria-label={t('job.loading')}>
+        <div className="skeleton-row" />
+        <div className="skeleton-row" />
+        <div className="skeleton-row" />
+        <div className="skeleton-row" />
+      </div>
+    );
   }
 
   if (!jobs.length) {
@@ -799,10 +863,10 @@ export function JobList({
             </th>
             <th>{t('job.fileName')}</th>
             <th style={{ width: '7rem' }}>{t('job.profile')}</th>
-            <th style={{ width: '10rem' }}>{t('job.progress')}</th>
-            <th style={{ width: '6rem' }}>{t('job.target')}</th>
-            <th style={{ width: '7rem' }}>{t('job.status')}</th>
-            <th style={{ width: '4rem', textAlign: 'right' }}>{t('job.action')}</th>
+            <th style={{ width: '11rem' }}>{t('job.progress')}</th>
+            <th style={{ width: '7rem' }}>{t('job.target')}</th>
+            <th style={{ width: '8rem' }}>{t('job.status')}</th>
+            <th style={{ width: '3.5rem', textAlign: 'right' }}>{t('job.action')}</th>
           </tr>
         </thead>
         <tbody>
@@ -836,44 +900,50 @@ export function JobList({
                 </td>
                 <td className="job-name-cell">
                   <div
-                    className="font-medium text-zinc-200 truncate"
-                    style={{ maxWidth: '240px' }}
+                    className="font-medium text-primary truncate"
+                    style={{ maxWidth: '260px' }}
                     title={name}
                   >
                     {name}
                   </div>
                 </td>
-                <td className="job-profile-cell font-mono text-zinc-400 text-xs truncate">
+                <td className="job-profile-cell font-mono text-muted text-xs truncate">
                   {job.profile || t('common.default')}
                 </td>
                 <td className="job-progress-cell">
                   <div className="progress-container">
-                    <div className="progress-text">
+                    <div className="progress-text tabular-nums">
                       <span>{progress}%</span>
                       {variant === 'running' && (
-                        <span>{formatEta(job.progress_eta_seconds, language)}</span>
+                        <span>
+                          {job.progress_speed ? `${job.progress_speed} · ` : ''}
+                          {formatEta(job.progress_eta_seconds, language)}
+                        </span>
                       )}
                     </div>
                     <div className="progress-track">
                       <div
                         className={`progress-fill ${variant}`}
                         style={{ width: `${progress}%` }}
-                      ></div>
+                      />
                     </div>
                   </div>
                 </td>
-                <td className="job-target-cell font-mono text-zinc-400 text-xs">
+                <td className="job-target-cell font-mono text-muted text-xs tabular-nums">
                   {job.status === 'queued' && job.queue_position
                     ? `#${job.queue_position} · ${formatEta(job.estimated_start_seconds, language)}`
                     : `${job.video_export}/${job.audio_export}`}
                 </td>
                 <td className="job-status-cell">
-                  <StatusBadge status={job.status} />
-                  {!!job.warnings?.length && (
-                    <span className="text-xs" title={job.warnings.join('\n')}>
-                      {t('job.warnings')} ({job.warnings.length})
-                    </span>
-                  )}
+                  <div className="status-cell-stack">
+                    <StatusBadge status={job.status} />
+                    {!!job.warnings?.length && (
+                      <span className="warning-count-pill" title={job.warnings.join('\n')}>
+                        <AlertTriangle size={10} aria-hidden="true" />
+                        <span>{job.warnings.length}</span>
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td
                   className="job-action-cell"
@@ -882,6 +952,7 @@ export function JobList({
                 >
                   {variant === 'queued' || variant === 'running' ? (
                     <button
+                      type="button"
                       onClick={() => onCancelJob(job.id)}
                       className="btn-icon"
                       title={t('job.cancel')}
@@ -891,6 +962,7 @@ export function JobList({
                     </button>
                   ) : (
                     <button
+                      type="button"
                       onClick={() => onDeleteJob(job.id)}
                       className="btn-icon"
                       title={t('job.delete')}

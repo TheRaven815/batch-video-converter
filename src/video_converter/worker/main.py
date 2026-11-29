@@ -10,8 +10,8 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections import defaultdict
-from concurrent.futures import Future, ThreadPoolExecutor
+from collections import defaultdict, deque
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait as wait_futures
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -770,8 +770,19 @@ def _ffmpeg_command(
     subtitle_stream_indexes: list[int] | None = None,
 ) -> list[str]:
     threads = str(max(1, min(32, ffmpeg_threads)))
-    cmd = ["ffmpeg", "-y", "-filter_threads", threads, "-filter_complex_threads", threads,
-           "-threads", threads, "-i", str(input_path)]
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-nostdin",
+        "-filter_threads",
+        threads,
+        "-filter_complex_threads",
+        threads,
+        "-threads",
+        threads,
+        "-i",
+        str(input_path),
+    ]
     prefer_stream_copy_video = (
         prefer_stream_copy_video
         and quality_crf is None
@@ -781,6 +792,11 @@ def _ffmpeg_command(
     if quality_crf is not None and not target_video_bitrate:
         # V4L2 bitrate-only encoders cannot honor a CRF request.
         hardware_encoder = None
+
+    effective_crf: int | None = None
+    if not prefer_stream_copy_video and hardware_encoder is None and not target_video_bitrate:
+        default_crf = 33 if profile == "vp9_webm" else 28 if profile == "h265_mp4" else 23
+        effective_crf = max(0, min(51, default_crf if quality_crf is None else quality_crf))
 
     if prefer_stream_copy_video:
         cmd.extend(["-c:v", "copy"])
@@ -792,17 +808,26 @@ def _ffmpeg_command(
         cmd.extend(["-c:v", "libx265", "-preset", encoder_preset or "medium"])
         cmd.extend(["-x265-params", f"pools={threads}:frame-threads={threads}"])
     elif profile == "vp9_webm":
-        cmd.extend(["-c:v", "libvpx-vp9", "-row-mt", "1"])
+        vp9_cpu_used = {
+            "ultrafast": "5",
+            "veryfast": "4",
+            "fast": "3",
+            "medium": "2",
+            "slow": "1",
+        }.get(encoder_preset or "veryfast", "4")
+        cmd.extend(["-c:v", "libvpx-vp9", "-deadline", "good", "-cpu-used", vp9_cpu_used, "-row-mt", "1"])
     else:
         cmd.extend(["-c:v", "libx264", "-preset", encoder_preset or "veryfast"])
+        if effective_crf != 0:
+            # Ensure 10-bit / 4:4:4 sources produce universally playable 8-bit 4:2:0 H.264.
+            cmd.extend(["-pix_fmt", "yuv420p"])
 
     if not prefer_stream_copy_video and hardware_encoder is None:
         if target_video_bitrate:
             cmd.extend(["-b:v", target_video_bitrate])
         else:
-            default_crf = 33 if profile == "vp9_webm" else 28 if profile == "h265_mp4" else 23
-            crf = default_crf if quality_crf is None else quality_crf
-            cmd.extend(["-crf", str(max(0, min(51, crf)))])
+            assert effective_crf is not None
+            cmd.extend(["-crf", str(effective_crf)])
             if profile == "vp9_webm":
                 cmd.extend(["-b:v", "0"])
 
@@ -1063,11 +1088,31 @@ def _ensure_output_disk_space(
             )
 
 
+_MAX_JOB_LOG_BYTES = 10 * 1024 * 1024
+_DISK_CHECK_INTERVAL_SECONDS = 5.0
+
+
+def _terminate_or_kill(proc: subprocess.Popen[str], timeout: float = 5.0) -> None:
+    """Terminate a subprocess gracefully, escalating to SIGKILL if it hangs."""
+    try:
+        proc.terminate()
+    except OSError:
+        return
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
 def _run_ffmpeg_with_progress(
     job_id: str,
     cmd: list[str],
     *,
     duration_seconds: float | None,
+    watch_dir: Path | None = None,
 ) -> tuple[int, str]:
     progress_cmd = [*cmd[:-1], "-progress", "pipe:1", "-nostats", cmd[-1]]
     try:
@@ -1086,21 +1131,38 @@ def _run_ffmpeg_with_progress(
             "ffmpeg executable not found. Please ensure FFmpeg is installed and in your PATH.",
         )
 
-    stderr_lines: list[str] = []
+    stderr_lines: deque[str] = deque(maxlen=50)
+    stderr_lock = threading.Lock()
     log_path = settings.logs_dir / f"{job_id}.ffmpeg.log"
     last_progress = {"at": time.monotonic()}
     disk_exhausted = {"value": False}
+    stop_event = threading.Event()
+    disk_watch_path = watch_dir if watch_dir is not None else settings.data_root
+
+    def _append_stderr(line: str) -> None:
+        with stderr_lock:
+            stderr_lines.append(line)
 
     def _read_stderr() -> None:
         if not proc.stderr:
             return
+        written_bytes = 0
+        lines_since_flush = 0
+        truncated_noted = False
         with log_path.open("a", encoding="utf-8", errors="replace") as log_file:
             for raw_line in proc.stderr:
-                log_file.write(raw_line)
-                log_file.flush()
-                stderr_lines.append(raw_line)
-                if len(stderr_lines) > 50:
-                    stderr_lines.pop(0)
+                if written_bytes < _MAX_JOB_LOG_BYTES:
+                    log_file.write(raw_line)
+                    written_bytes += len(raw_line.encode("utf-8", errors="replace"))
+                    lines_since_flush += 1
+                    if lines_since_flush >= 32:
+                        log_file.flush()
+                        lines_since_flush = 0
+                elif not truncated_noted:
+                    log_file.write("\n[log truncated after 10 MiB limit]\n")
+                    log_file.flush()
+                    truncated_noted = True
+                _append_stderr(raw_line)
 
     stderr_thread = threading.Thread(target=_read_stderr, daemon=True)
     stderr_thread.start()
@@ -1113,39 +1175,35 @@ def _run_ffmpeg_with_progress(
     last_progress_write = {"at": 0.0}
 
     def _cancel_watcher() -> None:
-        while proc.poll() is None:
+        last_disk_check = 0.0
+        while not stop_event.is_set() and proc.poll() is None:
             # Check graceful shutdown first (local flag, no Redis round-trip)
             if _shutdown.is_shutting_down:
                 cancelled_flag["value"] = True
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
+                _terminate_or_kill(proc)
                 return
             if _is_cancel_requested(job_id):
                 cancelled_flag["value"] = True
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
+                _terminate_or_kill(proc)
                 return
-            if time.monotonic() - last_progress["at"] > settings.ffmpeg_stall_timeout_seconds:
-                stderr_lines.append(
+            now_mono = time.monotonic()
+            if now_mono - last_progress["at"] > settings.ffmpeg_stall_timeout_seconds:
+                _append_stderr(
                     f"FFmpeg stalled for more than {settings.ffmpeg_stall_timeout_seconds}s\n"
                 )
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
+                _terminate_or_kill(proc)
                 return
-            if shutil.disk_usage(settings.data_root).free < _minimum_free_disk_bytes():
-                disk_exhausted["value"] = True
+            if now_mono - last_disk_check >= _DISK_CHECK_INTERVAL_SECONDS:
+                last_disk_check = now_mono
                 try:
-                    proc.terminate()
+                    free_bytes = shutil.disk_usage(disk_watch_path).free
                 except OSError:
-                    pass
-                return
-            time.sleep(1.0)
+                    free_bytes = shutil.disk_usage(settings.data_root).free
+                if free_bytes < _minimum_free_disk_bytes():
+                    disk_exhausted["value"] = True
+                    _terminate_or_kill(proc)
+                    return
+            stop_event.wait(1.0)
 
     watcher = threading.Thread(target=_cancel_watcher, daemon=True)
     watcher.start()
@@ -1162,9 +1220,12 @@ def _run_ffmpeg_with_progress(
                 snapshot[key.strip()] = value.strip()
 
             if snapshot.get("progress") == "continue":
-                last_progress["at"] = time.monotonic()
                 now = time.monotonic()
-                throttled = now - last_progress_write["at"] < 1.0
+                last_progress["at"] = now
+                if now - last_progress_write["at"] < 1.0:
+                    snapshot.clear()
+                    continue
+                last_progress_write["at"] = now
                 processed_seconds = _parse_ffmpeg_out_time_seconds(snapshot)
                 telemetry: dict[str, Any] = {
                     "progress_fps": _safe_float(snapshot.get("fps")),
@@ -1172,10 +1233,6 @@ def _run_ffmpeg_with_progress(
                     "progress_bitrate": snapshot.get("bitrate"),
                     "progress_out_time_seconds": processed_seconds,
                 }
-                if throttled:
-                    snapshot.clear()
-                    continue
-                last_progress_write["at"] = now
                 if duration_seconds and processed_seconds is not None:
                     percent = int(
                         max(0.0, min(99.0, (processed_seconds / duration_seconds) * 100.0))
@@ -1212,8 +1269,10 @@ def _run_ffmpeg_with_progress(
             proc.kill()
             proc.wait()
 
+        stop_event.set()
         stderr_thread.join(timeout=2)
-        stderr_text = "".join(stderr_lines)
+        with stderr_lock:
+            stderr_text = "".join(stderr_lines)
 
         # Once FFmpeg has successfully finalized the container, completion
         # wins over a cancellation request arriving in the tiny post-exit gap.
@@ -1226,7 +1285,9 @@ def _run_ffmpeg_with_progress(
 
         return proc.returncode or 0, (stderr_text or "")
     finally:
+        stop_event.set()
         _shutdown.unregister_proc(job_id)
+        watcher.join(timeout=2)
 
 
 def _safe_float(value: str | None) -> float | None:
@@ -1317,9 +1378,10 @@ def process_job(job_id: str) -> None:
             job_logger.info("job cancelled before processing")
             return
 
-        record.warnings = []
-        record.hardware_acceleration_used = None
-        job_repository.persist(record)
+        if record.warnings or record.hardware_acceleration_used is not None:
+            record.warnings = []
+            record.hardware_acceleration_used = None
+            job_repository.persist(record)
 
         job_repository.update_status(
             job_id,
@@ -1342,23 +1404,23 @@ def process_job(job_id: str) -> None:
             )
             if output_path.resolve() == input_path.resolve():
                 raise RuntimeError("Output path must differ from the source file")
-            # Skip existing output: legacy skip_existing behavior (PLAN 6.3 O-2)
+            # Skip existing output when requested
             skip_existing = bool(data.get("skip_existing_output"))
             if skip_existing and output_path.exists():
-                job_logger.info("çıktı zaten mevcut, atlandı: %s", output_path.name)
+                job_logger.info("output already exists, skipping: %s", output_path.name)
                 job_repository.update_status(
                     job_id,
                     JobStatus.completed,
                     progress_percent=100,
                     progress_phase="completed",
-                    progress_message="Çıktı zaten mevcut, atlandı",
+                    progress_message="Output already exists; skipped",
                     output_filename=output_path.name,
                     output_location=output_location,
-                    log_line="Çıktı zaten mevcut, atlandı",
+                    log_line="Output already exists; skipped",
                 )
                 return
             if output_location == OutputLocation.source_dir:
-                job_logger.info("çıktı kaynak klasörüne yazılacak: %s", output_path.parent)
+                job_logger.info("output will be written to source folder: %s", output_path.parent)
             output_path.parent.mkdir(parents=True, exist_ok=True)
             _ensure_output_directory_writable(
                 output_path.parent,
@@ -1458,10 +1520,11 @@ def process_job(job_id: str) -> None:
             if (not copy_video and hardware_request != "disabled" and hardware_compatible
                     and requested_encoder in _available_hardware_encoders() and not prefer_stream_copy_video):
                 hardware_encoder = requested_encoder
-            current_record = job_repository.get(job_id)
-            if current_record is not None:
-                current_record.hardware_acceleration_used = hardware_encoder
-                job_repository.persist(current_record)
+            if hardware_encoder is not None:
+                current_record = job_repository.get(job_id)
+                if current_record is not None:
+                    current_record.hardware_acceleration_used = hardware_encoder
+                    job_repository.persist(current_record)
             # -- multi-audio preparation -------------------------------------------------
             raw_audio_indexes = data.get("audio_stream_indexes")
             audio_stream_indexes: list[int] | None = None
@@ -1532,7 +1595,10 @@ def process_job(job_id: str) -> None:
                     subtitle_stream_indexes=subtitle_stream_indexes,
                 )
                 return_code, stderr_text = _run_ffmpeg_with_progress(
-                    job_id, cmd, duration_seconds=duration_seconds
+                    job_id,
+                    cmd,
+                    duration_seconds=duration_seconds,
+                    watch_dir=temp_output_path.parent,
                 )
 
                 if (
@@ -1579,7 +1645,10 @@ def process_job(job_id: str) -> None:
                         subtitle_stream_indexes=subtitle_stream_indexes,
                     )
                     return_code, stderr_text = _run_ffmpeg_with_progress(
-                        job_id, fallback_cmd, duration_seconds=duration_seconds
+                        job_id,
+                        fallback_cmd,
+                        duration_seconds=duration_seconds,
+                        watch_dir=temp_output_path.parent,
                     )
 
                 if return_code == 130:
@@ -1865,24 +1934,24 @@ def _cleanup_outputs(
     keep_minimum = max(0, min(10000, int(cleanup.get("keep_minimum_outputs", 10))))
     cutoff = (now if now is not None else time.time()) - retention_days * 24 * 60 * 60
     video_extensions = {".mp4", ".mkv", ".webm"}
-    candidates = sorted(
-        (
-            path
-            for path in settings.outputs_dir.iterdir()
-            if path.is_file()
-            and not path.name.startswith(".")
-            and path.suffix.lower() in video_extensions
-        ),
-        key=lambda path: (path.stat().st_mtime, path.name),
-        reverse=True,
-    )
+    scanned: list[tuple[Path, float]] = []
+    for path in settings.outputs_dir.iterdir():
+        if path.name.startswith(".") or path.suffix.lower() not in video_extensions:
+            continue
+        try:
+            if not path.is_file():
+                continue
+            scanned.append((path, path.stat().st_mtime))
+        except OSError:
+            continue
+    scanned.sort(key=lambda item: (item[1], item[0].name), reverse=True)
 
     deleted = 0
     temp_dir = getattr(settings, "temp_dir", None)
     thumbnails_dir = temp_dir / "thumbnails" if temp_dir is not None else None
-    for path in candidates[keep_minimum:]:
+    for path, mtime in scanned[keep_minimum:]:
         try:
-            if path.stat().st_mtime >= cutoff:
+            if mtime >= cutoff:
                 continue
             path.unlink()
             deleted += 1
@@ -1962,29 +2031,37 @@ def _run_concurrent(max_pool_size: int) -> None:
 
     with ThreadPoolExecutor(max_workers=max_pool_size, thread_name_prefix="job") as executor:
         while not _shutdown.is_shutting_down:
-            if time.monotonic() - last_heartbeat >= 5:
-                last_heartbeat = time.monotonic()
-                storage_client.set(
-                    WORKER_HEARTBEAT_KEY,
-                    json.dumps(
-                        {
-                            "timestamp": time.time(),
-                            "hardware_encoders": _available_hardware_encoders(),
-                            "active_jobs": len(active_futures),
-                            "worker_concurrency_limit": max(1, min(8, settings.worker_concurrency)),
-                            "effective_worker_concurrency": _get_dynamic_concurrency(),
-                        }
-                    ),
-                    ex=30,
-                )
-                job_repository.requeue_due_retries()
-            # Reap completed futures to free tracking slots
+            # Reap completed futures to free tracking slots before computing load
             for future in [f for f in active_futures if f.done()]:
                 jid = active_futures.pop(future)
                 try:
                     future.result()  # propagate exceptions for logging
                 except Exception:
                     logger.exception("unhandled exception in job thread", extra={"job_id": jid})
+
+            dynamic_concurrency = _get_dynamic_concurrency()
+
+            if time.monotonic() - last_heartbeat >= 5:
+                last_heartbeat = time.monotonic()
+                try:
+                    storage_client.set(
+                        WORKER_HEARTBEAT_KEY,
+                        json.dumps(
+                            {
+                                "timestamp": time.time(),
+                                "hardware_encoders": _available_hardware_encoders(),
+                                "active_jobs": len(active_futures),
+                                "worker_concurrency_limit": max(
+                                    1, min(8, settings.worker_concurrency)
+                                ),
+                                "effective_worker_concurrency": dynamic_concurrency,
+                            }
+                        ),
+                        ex=30,
+                    )
+                    job_repository.requeue_due_retries()
+                except Exception:
+                    logger.exception("worker heartbeat or retry tick failed", extra={"job_id": "-"})
 
             # Periodically requeue jobs stuck in "running" (e.g. after a crash
             # elsewhere); jobs actively handled by this worker are excluded.
@@ -2010,12 +2087,13 @@ def _run_concurrent(max_pool_size: int) -> None:
                 if deleted:
                     logger.info("deleted %d expired output(s)", deleted, extra={"job_id": "-"})
 
-            # Check dynamic concurrency setting
-            dynamic_concurrency = _get_dynamic_concurrency()
-
-            # If dynamic limit reached, wait briefly before trying to fetch
+            # If dynamic limit reached, wake as soon as any active job finishes
+            # instead of blindly sleeping 500ms after completion.
             if len(active_futures) >= dynamic_concurrency:
-                time.sleep(0.5)
+                if active_futures:
+                    wait_futures(active_futures.keys(), timeout=0.5, return_when=FIRST_COMPLETED)
+                else:
+                    time.sleep(0.5)
                 continue
 
             try:

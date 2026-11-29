@@ -9,6 +9,7 @@ import type {
   JobRecord,
   JobValidationResponse,
   MediaBrowseResponse,
+  MediaFolderScanResponse,
   MediaRootDto,
   MediaSubtitleProbeResponse,
   Mp4FixRequest,
@@ -138,6 +139,21 @@ export async function browseMedia(
   const params = new URLSearchParams({ root_key: rootKey, path });
   if (q.trim()) params.set('q', q.trim());
   return request<MediaBrowseResponse>(`/api/v1/media/browse?${params.toString()}`);
+}
+
+export async function scanMediaFolder(
+  rootKey: string,
+  path = '',
+  recursive = true,
+  maxFiles = 500,
+): Promise<MediaFolderScanResponse> {
+  const params = new URLSearchParams({
+    root_key: rootKey,
+    path,
+    recursive: String(recursive),
+    max_files: String(maxFiles),
+  });
+  return request<MediaFolderScanResponse>(`/api/v1/media/scan?${params.toString()}`);
 }
 
 export async function probeSubtitles(

@@ -21,6 +21,7 @@ export const audioOptions: Record<VideoExport, AudioExport[]> = {
 export const subtitleOptions: SubtitleExport[] = ['none', 'embedded', 'separate_srt'];
 
 export const defaultSettings: ExportSettings = {
+  profile: 'h264_mp4',
   video_export: 'mp4',
   copy_video: false,
   audio_export: 'copy',
