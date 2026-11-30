@@ -173,8 +173,18 @@ def __getattr__(name: str):
 class _CompatibilityModule(ModuleType):
     def __setattr__(self, name: str, value: object) -> None:
         if name in {"settings", "storage_client", "job_repository"} or hasattr(routes, name):
+            if name not in self.__dict__ and hasattr(routes, name):
+                originals = self.__dict__.setdefault("_compat_routes_originals", {})
+                if name not in originals:
+                    originals[name] = getattr(routes, name)
             setattr(routes, name, value)
         super().__setattr__(name, value)
+
+    def __delattr__(self, name: str) -> None:
+        originals = self.__dict__.get("_compat_routes_originals")
+        if isinstance(originals, dict) and name in originals:
+            setattr(routes, name, originals.pop(name))
+        super().__delattr__(name)
 
 
 sys.modules[__name__].__class__ = _CompatibilityModule

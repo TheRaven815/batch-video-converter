@@ -73,11 +73,11 @@ from video_converter.core.models import (
 
 
 async def _get_job_record(job_id: str) -> JobRecord | None:
-    return await _routes._get_job_record(job_id)
+    return await _maybe_await(_routes._get_job_record(job_id))
 
 
 async def _persist_job_record(record: JobRecord) -> None:
-    return await _routes._persist_job_record(record)
+    return await _maybe_await(_routes._persist_job_record(record))
 
 
 logger = logging.getLogger("api")

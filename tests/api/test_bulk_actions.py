@@ -147,3 +147,18 @@ def test_archived_terminal_job_can_be_started_and_becomes_visible(monkeypatch: A
     assert record.status == JobStatus.queued
     assert record.archived is False
     assert fake_repository.queue == [record.id]
+
+
+def test_compat_module_delattr_restores_routes_attribute() -> None:
+    import video_converter.api.routes as routes
+
+    original = routes._get_job_record
+    assert "_get_job_record" not in api.__dict__
+    try:
+        api._get_job_record = lambda job_id: None
+        assert routes._get_job_record is not original
+    finally:
+        if "_get_job_record" in api.__dict__:
+            delattr(api, "_get_job_record")
+    assert routes._get_job_record is original
+    assert "_get_job_record" not in api.__dict__
