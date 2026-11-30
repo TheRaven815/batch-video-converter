@@ -94,7 +94,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app() -> FastAPI:
-    application = FastAPI(title="Video Converter API", version="0.1.0", lifespan=lifespan)
+    application = FastAPI(title="Video Converter API", version="0.2.0", lifespan=lifespan)
     application.add_exception_handler(HTTPException, structured_http_exception_handler)
     application.add_exception_handler(StorageError, storage_error_handler)
     application.add_exception_handler(

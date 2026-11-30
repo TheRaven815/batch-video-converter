@@ -326,3 +326,13 @@ When writing tests:
 2. Check `DATA_ROOT`, `MEDIA_MOUNTS`, volume paths, and healthcheck compatibility.
 3. Be careful not to expose Redis on a public port.
 4. Run `docker compose config` and, if possible, a build smoke test.
+
+### Releasing a New Version
+
+Always synchronize the application version in all locations BEFORE creating and pushing a `vX.Y.Z` Git tag (which triggers `.github/workflows/release.yml` to build and publish multi-arch GHCR images and a GitHub Release):
+
+1. Update `"version"` in `frontend/package.json` (this drives `__APP_VERSION__` shown in the UI header/footer via `frontend/vite.config.ts`).
+2. Update both `"version"` fields (root and `packages[""]`) in `frontend/package-lock.json`.
+3. Update `version="..."` in `src/video_converter/api/main.py` (`FastAPI(title="Video Converter API", version="...")`).
+4. Run CI checks locally (`ruff check .`, `black --check .`, `pytest`, and in `frontend/`: `npm run generate:api`, `npm run lint`, `npm run format:check`, `npm run build`).
+5. Commit the changes, create the matching annotated tag (`git tag -a vX.Y.Z -m "Release vX.Y.Z"`), and push both `main` and the tag.
