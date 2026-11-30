@@ -77,9 +77,7 @@ async def structured_http_exception_handler(request: Request, exc: HTTPException
             code=configured.code if configured else error_code(exc),
             message=configured.message if configured else message,
             recoverable=(
-                configured.recoverable
-                if configured
-                else exc.status_code in _RECOVERABLE_STATUSES
+                configured.recoverable if configured else exc.status_code in _RECOVERABLE_STATUSES
             ),
             details={"path": request.url.path},
         )
@@ -91,10 +89,18 @@ async def structured_http_exception_handler(request: Request, exc: HTTPException
     )
 
 
-async def structured_validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-    messages = [f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}" for error in exc.errors()]
-    envelope = StructuredErrorResponse(error=ErrorEnvelope(
-        code="validation_error", message="; ".join(messages), recoverable=True,
-        details={"path": request.url.path},
-    ))
+async def structured_validation_exception_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    messages = [
+        f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}" for error in exc.errors()
+    ]
+    envelope = StructuredErrorResponse(
+        error=ErrorEnvelope(
+            code="validation_error",
+            message="; ".join(messages),
+            recoverable=True,
+            details={"path": request.url.path},
+        )
+    )
     return JSONResponse(status_code=422, content=envelope.model_dump())

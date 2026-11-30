@@ -5,7 +5,6 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import time
 import uuid
 from datetime import datetime, timezone
@@ -16,54 +15,33 @@ import redis  # noqa: F401 - re-exported for integrations/tests via api.main
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
-from video_converter.api.audit import read_recent_audit_lines, write_audit_event
-from video_converter.api.auth import get_current_user, get_stream_user
+from video_converter.api.audit import write_audit_event
 from video_converter.api.common import (
     VIDEO_EXTENSIONS as VIDEO_EXTENSIONS,
+)
+from video_converter.api.common import (
     build_media_roots_map,
     maybe_await,
 )
 from video_converter.api.errors import error_code, path_validation_error
 from video_converter.core.config import (
-    HIGH_PRIORITY_QUEUE_NAME,
-    JOB_EVENTS_CHANNEL,
-    LOW_PRIORITY_QUEUE_NAME,
-    QUEUE_NAME,
-    WORKER_HEARTBEAT_KEY,
     Settings,
 )
 from video_converter.core.models import (
     AuditEventDto,
-    BatchActionResponse,
     BatchCreateError,
-    BatchListResponse,
     BatchSummaryDto,
-    HealthResponse,
-    JobActionSkip,
     JobBatchCreateRequest,
     JobBatchCreateResponse,
-    JobBulkActionResponse,
     JobCreateRequest,
-    JobIdsRequest,
     JobRecord,
     JobStatus,
-    JobValidationItem,
-    JobValidationResponse,
     MediaBrowseEntryDto,
-    MediaBrowseResponse,
-    MediaRootDto,
     MediaSubtitleProbeResponse,
-    MediaSubtitleTrackDto,
-    OutputFileDto,
-    OutputListResponse,
-    StructuredErrorResponse,
     SystemSettings,
-    UploadResponse,
-    WorkerHealthResponse,
     now_iso,
 )
-from video_converter.core.path_validation import SourcePathTraversalError, validate_source_path
-from video_converter.core.storage import StorageError
+from video_converter.core.path_validation import validate_source_path
 
 settings: Settings | None = None
 storage_client: Any = None
@@ -104,29 +82,13 @@ async def _maybe_await(value: Any) -> Any:
     return await maybe_await(value)
 
 
-
-
-
-
-VIDEO_EXTENSIONS = frozenset(
-    {
-        ".mp4",
-        ".mov",
-        ".mkv",
-        ".avi",
-        ".webm",
-        ".m4v",
-        ".mpg",
-        ".mpeg",
-    }
-)
 SUBTITLE_CACHE_TTL_SECONDS = 300
 SUBTITLE_CACHE_MAX_ENTRIES = 512
 IDEMPOTENCY_KEY_PREFIX = "idempotency:batch:"
 # (expiry, source mtime_ns, source size, response)
-_subtitle_probe_cache: dict[
-    tuple[str, str], tuple[float, int, int, MediaSubtitleProbeResponse]
-] = {}
+_subtitle_probe_cache: dict[tuple[str, str], tuple[float, int, int, MediaSubtitleProbeResponse]] = (
+    {}
+)
 
 
 def _store_subtitle_probe(
@@ -323,10 +285,6 @@ async def _prefetch_job_records(job_ids: list[str]) -> dict[str, JobRecord]:
     return result if isinstance(result, dict) else {}
 
 
-
-
-
-
 def _idempotency_cache_key(idempotency_key: str, actor: str) -> str:
     actor_digest = hashlib.sha256(actor.encode()).hexdigest()[:16]
     return f"{IDEMPOTENCY_KEY_PREFIX}{actor_digest}:{idempotency_key}"
@@ -442,8 +400,6 @@ def _validate_and_build_batch(
     return records, errors
 
 
-
-
 def _parse_status_filter(status: str | JobStatus | None) -> set[JobStatus] | None:
     if status is None:
         return None
@@ -538,8 +494,6 @@ def _matches_job_filters(
     return True
 
 
-
-
 async def _persist_job_record(record: JobRecord) -> None:
     await _maybe_await(job_repository.persist(record))
 
@@ -559,14 +513,6 @@ def _batch_summary_from_records(batch_id: str, records: list[JobRecord]) -> Batc
     return summary
 
 
-
-
-
-
-
-
-
-
 def _safe_output_path(filename: str) -> Path:
     output_path = (settings.outputs_dir / filename).resolve()
     try:
@@ -576,9 +522,7 @@ def _safe_output_path(filename: str) -> Path:
     return output_path
 
 
-def _scan_output_entries(
-    outputs_dir: Path, query: str | None
-) -> list[tuple[Path, os.stat_result]]:
+def _scan_output_entries(outputs_dir: Path, query: str | None) -> list[tuple[Path, os.stat_result]]:
     entries: list[tuple[Path, os.stat_result]] = []
     for child in outputs_dir.iterdir():
         try:
@@ -594,10 +538,6 @@ def _scan_output_entries(
     return entries
 
 
-
-
-
-
 def _iter_file_range(path: Path, start: int, end: int):
     with path.open("rb") as handle:
         handle.seek(start)
@@ -610,22 +550,10 @@ def _iter_file_range(path: Path, start: int, end: int):
             yield chunk
 
 
-
-
 def _thumbnail_path(filename: str) -> Path:
     directory = settings.temp_dir / "thumbnails"
     directory.mkdir(parents=True, exist_ok=True)
     return directory / f"{Path(filename).name}.jpg"
-
-
-
-
-
-
-
-
-
-
 
 
 def _delete_output_files(outputs_dir: Path, thumbnails_dir: Path) -> int:
@@ -648,8 +576,6 @@ def _delete_output_files(outputs_dir: Path, thumbnails_dir: Path) -> int:
                 except Exception as exc:
                     logger.error("Failed to delete thumbnail %s: %s", child, exc)
     return count
-
-
 
 
 def _default_system_settings() -> SystemSettings:
@@ -692,7 +618,9 @@ async def _load_system_settings() -> SystemSettings:
     if raw:
         try:
             stored = SystemSettings.model_validate_json(raw)
-            stored.worker_concurrency = min(stored.worker_concurrency, defaults.worker_concurrency_limit)
+            stored.worker_concurrency = min(
+                stored.worker_concurrency, defaults.worker_concurrency_limit
+            )
             stored.worker_concurrency_limit = defaults.worker_concurrency_limit
             return SystemSettings.model_validate(
                 defaults.model_dump() | stored.model_dump(exclude_unset=True)
@@ -700,10 +628,6 @@ async def _load_system_settings() -> SystemSettings:
         except Exception:
             logger.warning("stored system settings are invalid; using defaults")
     return defaults
-
-
-
-
 
 
 async def _cancel_record(record: JobRecord) -> tuple[JobRecord, str | None]:
@@ -740,14 +664,6 @@ async def _cancel_record(record: JobRecord) -> tuple[JobRecord, str | None]:
     return record, None
 
 
-
-
-
-
-
-
-
-
 def _delete_job_artifacts(record: JobRecord) -> None:
     """Remove per-job logs and uploaded inputs when a job is deleted."""
     configured = globals().get("settings")
@@ -775,8 +691,6 @@ def _delete_job_artifacts(record: JobRecord) -> None:
         logger.warning("could not remove uploaded input for %s", record.id, exc_info=True)
 
 
-
-
 async def _records_for_batch(batch_id: str) -> list[JobRecord]:
     indexed = getattr(job_repository, "list_batch_records", None)
     if indexed is not None:
@@ -791,10 +705,6 @@ async def _records_for_batch(batch_id: str) -> list[JobRecord]:
         )
         records.extend(record for record in page if record.batch_id == batch_id)
     return records
-
-
-
-
 
 
 def _collect_browse_entries(
@@ -833,10 +743,6 @@ def _collect_browse_entries(
     if normalized_current == ".":
         normalized_current = ""
     return all_entries, normalized_current
-
-
-
-
 
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent

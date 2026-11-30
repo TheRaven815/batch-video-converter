@@ -174,11 +174,7 @@ class FakeJobRepository:
         return self.records.get(job_id)
 
     def get_many(self, job_ids: Iterable[str]) -> dict[str, JobRecord]:
-        return {
-            job_id: self.records[job_id]
-            for job_id in job_ids
-            if job_id in self.records
-        }
+        return {job_id: self.records[job_id] for job_id in job_ids if job_id in self.records}
 
     def list_ids(self) -> list[str]:
         return list(self.index)
@@ -196,9 +192,7 @@ class FakeJobRepository:
         return sum(1 for record in self.records.values() if record.status == JobStatus.running)
 
     def list_running_records(self) -> list[JobRecord]:
-        return [
-            record for record in self.records.values() if record.status == JobStatus.running
-        ]
+        return [record for record in self.records.values() if record.status == JobStatus.running]
 
     def queue_positions(self) -> dict[str, int]:
         return {}

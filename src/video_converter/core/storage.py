@@ -119,9 +119,7 @@ class LocalFileStore:
                 )
                 # lrem filters on (key, value); the old (key, position) index
                 # duplicated the primary key and only cost write time.
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_lists_key_value ON lists(key, value)"
-                )
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_lists_key_value ON lists(key, value)")
                 conn.execute("DROP INDEX IF EXISTS idx_lists_key_position")
                 conn.execute(
                     "CREATE TABLE IF NOT EXISTS sets (key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (key, value))"
@@ -211,9 +209,7 @@ class LocalFileStore:
                 raise
         return True
 
-    def compare_and_set(
-        self, key: str, expected: str | None, value: str
-    ) -> bool:
+    def compare_and_set(self, key: str, expected: str | None, value: str) -> bool:
         """Atomically replace ``key`` only when its current value matches."""
         return self.compare_and_set_with_ops(key, expected, value, ())
 
@@ -536,25 +532,17 @@ class LocalFileStore:
 
     def _read_list_length(self, conn: sqlite3.Connection, key: str) -> int:
         """Read-only length: counters when present, COUNT for legacy rows."""
-        row = conn.execute(
-            "SELECT length FROM list_lengths WHERE key = ?", (key,)
-        ).fetchone()
+        row = conn.execute("SELECT length FROM list_lengths WHERE key = ?", (key,)).fetchone()
         if row is not None:
             return int(row[0])
-        return int(
-            conn.execute("SELECT COUNT(*) FROM lists WHERE key = ?", (key,)).fetchone()[0]
-        )
+        return int(conn.execute("SELECT COUNT(*) FROM lists WHERE key = ?", (key,)).fetchone()[0])
 
     def _list_length(self, conn: sqlite3.Connection, key: str) -> int:
         """Return a maintained list length, backfilling once for old databases."""
-        row = conn.execute(
-            "SELECT length FROM list_lengths WHERE key = ?", (key,)
-        ).fetchone()
+        row = conn.execute("SELECT length FROM list_lengths WHERE key = ?", (key,)).fetchone()
         if row is not None:
             return int(row[0])
-        length = int(
-            conn.execute("SELECT COUNT(*) FROM lists WHERE key = ?", (key,)).fetchone()[0]
-        )
+        length = int(conn.execute("SELECT COUNT(*) FROM lists WHERE key = ?", (key,)).fetchone()[0])
         conn.execute(
             "INSERT INTO list_lengths(key, length) VALUES(?, ?) "
             "ON CONFLICT(key) DO UPDATE SET length = excluded.length",
@@ -562,9 +550,7 @@ class LocalFileStore:
         )
         return length
 
-    def _set_list_length(
-        self, conn: sqlite3.Connection, key: str, length: int
-    ) -> int:
+    def _set_list_length(self, conn: sqlite3.Connection, key: str, length: int) -> int:
         normalized = max(0, int(length))
         conn.execute(
             "INSERT INTO list_lengths(key, length) VALUES(?, ?) "

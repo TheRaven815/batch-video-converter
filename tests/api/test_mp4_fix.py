@@ -5,15 +5,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import video_converter.api.main as api
+from support import FakeRedis as _FakeRedis
 from video_converter.core.config import MediaRoot
 from video_converter.core.job_repository import JobRepository
-
-from support import FakeRedis as _FakeRedis
 
 
 def _make_client(tmp_path: Path, monkeypatch) -> tuple[TestClient, Path]:
@@ -124,7 +122,9 @@ def test_mp4_fix_endpoint_success_with_mocked_ffmpeg(tmp_path: Path, monkeypatch
 
 
 @pytest.mark.parametrize("failure,status", [("ffmpeg", 500), ("disk", 507)])
-def test_mp4_fix_failure_leaves_source_and_outputs_unchanged(tmp_path, monkeypatch, failure, status):
+def test_mp4_fix_failure_leaves_source_and_outputs_unchanged(
+    tmp_path, monkeypatch, failure, status
+):
     client, media_root = _make_client(tmp_path, monkeypatch)
     import video_converter.worker.main as worker
 
@@ -167,12 +167,18 @@ def test_mp4_fix_rejects_upload_traversal(tmp_path, monkeypatch):
         resp = client.post("/api/v1/tools/mp4-fix", json={"input_filename": "../outside.mp4"})
         assert resp.status_code == 400
         from types import SimpleNamespace
+
         from video_converter.api import auth
 
-        monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(
-            app_username="admin", app_password="configured-test-password",
-            jwt_secret="test-secret-with-at-least-32-bytes",
-        ))
+        monkeypatch.setattr(
+            auth,
+            "get_settings",
+            lambda: SimpleNamespace(
+                app_username="admin",
+                app_password="configured-test-password",
+                jwt_secret="test-secret-with-at-least-32-bytes",
+            ),
+        )
         monkeypatch.setattr(auth, "_storage_client", _FakeRedis())
         api.app.dependency_overrides.clear()
         assert client.post("/api/v1/tools/mp4-fix", json={}).status_code == 401
@@ -201,6 +207,7 @@ def test_mp4_fix_disconnect_stops_child_and_cleans_temp(tmp_path, monkeypatch):
         def wait(self, timeout=None):
             if not self.terminated:
                 import subprocess
+
                 raise subprocess.TimeoutExpired("ffmpeg", timeout)
             self.returncode = -15
             return -15
@@ -218,10 +225,12 @@ def test_mp4_fix_disconnect_stops_child_and_cleans_temp(tmp_path, monkeypatch):
     monkeypatch.setattr(worker.subprocess, "Popen", Process)
     try:
         with pytest.raises(HTTPException) as error:
-            asyncio.run(tools.mp4_fix(
-                Mp4FixRequest(source_root_key="root", source_path="clip.mp4"),
-                DisconnectedRequest(),
-            ))
+            asyncio.run(
+                tools.mp4_fix(
+                    Mp4FixRequest(source_root_key="root", source_path="clip.mp4"),
+                    DisconnectedRequest(),
+                )
+            )
         assert error.value.status_code == 499
         assert processes[0].terminated
         assert source.read_bytes() == b"source"

@@ -25,7 +25,10 @@ def write_audit_event(logs_dir: Path | None, event: dict[str, Any]) -> None:
         line = json.dumps(event, separators=(",", ":"), ensure_ascii=False) + "\n"
         with _audit_lock:
             try:
-                if path.exists() and path.stat().st_size + len(line.encode("utf-8")) > AUDIT_MAX_BYTES:
+                if (
+                    path.exists()
+                    and path.stat().st_size + len(line.encode("utf-8")) > AUDIT_MAX_BYTES
+                ):
                     os.replace(path, logs_dir / AUDIT_ROTATED_NAME)
             except OSError:
                 # Rotation is best-effort; appending is still safe.

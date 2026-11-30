@@ -102,7 +102,9 @@ def test_repair_rejects_unsafe_destinations(repair_paths, monkeypatch, destinati
             paths["symlink"].symlink_to(source)
         except OSError:
             pytest.skip("symlink privilege unavailable")
-    monkeypatch.setattr(worker.subprocess, "Popen", lambda *a, **kw: pytest.fail("ffmpeg must not start"))
+    monkeypatch.setattr(
+        worker.subprocess, "Popen", lambda *a, **kw: pytest.fail("ffmpeg must not start")
+    )
     with pytest.raises((ValueError, FileExistsError)):
         worker.fix_mp4(source, paths[destination], runtime_settings=cfg)
     assert source.read_bytes() == b"source"
@@ -125,8 +127,10 @@ def test_repair_failure_cleans_all_partial_files(repair_paths, monkeypatch, fail
         ticks = iter([0.0, 31.0])
         monkeypatch.setattr(worker.time, "monotonic", lambda: next(ticks))
     if failure == "publish":
+
         def fail_replace(src, dst):
             raise OSError(errno.EACCES, "publish denied")
+
         monkeypatch.setattr(worker.os, "replace", fail_replace)
     with pytest.raises((RuntimeError, OSError)):
         worker.fix_mp4(source, runtime_settings=cfg, cancel_event=cancel)
@@ -139,7 +143,9 @@ def test_repair_failure_cleans_all_partial_files(repair_paths, monkeypatch, fail
 def test_repair_checks_disk_before_starting_ffmpeg(repair_paths, monkeypatch):
     source, cfg = repair_paths
     monkeypatch.setattr(worker.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
-    monkeypatch.setattr(worker.subprocess, "Popen", lambda *a, **kw: pytest.fail("ffmpeg must not start"))
+    monkeypatch.setattr(
+        worker.subprocess, "Popen", lambda *a, **kw: pytest.fail("ffmpeg must not start")
+    )
     with pytest.raises(OSError) as error:
         worker.fix_mp4(source, runtime_settings=cfg)
     assert error.value.errno == errno.ENOSPC

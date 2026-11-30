@@ -8,10 +8,9 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 import video_converter.api.main as api
+from support import FakeRedis as _FakeRedis
 from video_converter.core.config import MediaRoot
 from video_converter.core.models import JobBatchCreateRequest, JobCreateRequest
-
-from support import FakeRedis as _FakeRedis
 
 
 class _CapturingJobRepository:
@@ -265,6 +264,7 @@ def test_validate_jobs_reports_item_level_errors(tmp_path: Path, monkeypatch: An
     assert result.items[0].valid is True
     assert result.items[1].valid is False
     assert result.items[1].error_code == "unsupported_extension"
+
 
 def test_batch_request_is_bounded_to_prevent_memory_abuse() -> None:
     jobs = [JobCreateRequest(input_filename=f"clip-{index}.mp4") for index in range(501)]

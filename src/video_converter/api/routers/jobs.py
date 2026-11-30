@@ -1,22 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
-import mimetypes
-import os
-import shutil
-import subprocess
 import time
 import uuid
 from collections.abc import AsyncIterator
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
-import psutil
-import redis
 from fastapi import (
     APIRouter,
     Depends,
@@ -28,63 +20,11 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
-from video_converter.api.audit import read_recent_audit_lines, write_audit_event
-from video_converter.api.auth import get_current_user, get_stream_user
-from video_converter.api.common import (
-    VIDEO_EXTENSIONS as VIDEO_EXTENSIONS,
-    build_media_roots_map,
-    maybe_await,
-)
-from video_converter.api.errors import error_code, path_validation_error
-from video_converter.core.config import (
-    HIGH_PRIORITY_QUEUE_NAME,
-    JOB_EVENTS_CHANNEL,
-    LOW_PRIORITY_QUEUE_NAME,
-    QUEUE_NAME,
-    WORKER_HEARTBEAT_KEY,
-    Settings,
-)
-from video_converter.core.models import (
-    AuditEventDto,
-    BatchActionResponse,
-    BatchCreateError,
-    BatchListResponse,
-    BatchSummaryDto,
-    HealthResponse,
-    JobActionSkip,
-    JobBatchCreateRequest,
-    JobBatchCreateResponse,
-    JobBulkActionResponse,
-    JobCreateRequest,
-    JobIdsRequest,
-    JobRecord,
-    JobStatus,
-    JobValidationItem,
-    JobValidationResponse,
-    MediaBrowseEntryDto,
-    MediaBrowseResponse,
-    MediaRootDto,
-    MediaSubtitleProbeResponse,
-    MediaSubtitleTrackDto,
-    OutputFileDto,
-    OutputListResponse,
-    StructuredErrorResponse,
-    SystemSettings,
-    UploadResponse,
-    WorkerHealthResponse,
-    now_iso,
-)
-from video_converter.core.path_validation import SourcePathTraversalError, validate_source_path
-from video_converter.core.storage import StorageError
 from video_converter.api import routes as _routes
-
-from video_converter.api.runtime import (  # noqa: E402
-    job_repository,
-    settings,
-    storage_client,
-)
+from video_converter.api.auth import get_current_user, get_stream_user
+from video_converter.api.errors import error_code
 from video_converter.api.routes import (  # noqa: E402
     VIDEO_EXTENSIONS,
     _apply_system_defaults,
@@ -106,6 +46,29 @@ from video_converter.api.routes import (  # noqa: E402
     _store_idempotent_batch_response,
     _validate_and_build_batch,
     _validate_source_payload,
+)
+from video_converter.api.runtime import (  # noqa: E402
+    job_repository,
+    settings,
+    storage_client,
+)
+from video_converter.core.config import (
+    JOB_EVENTS_CHANNEL,
+)
+from video_converter.core.models import (
+    JobActionSkip,
+    JobBatchCreateRequest,
+    JobBatchCreateResponse,
+    JobBulkActionResponse,
+    JobCreateRequest,
+    JobIdsRequest,
+    JobRecord,
+    JobStatus,
+    JobValidationItem,
+    JobValidationResponse,
+    StructuredErrorResponse,
+    UploadResponse,
+    now_iso,
 )
 
 
@@ -280,9 +243,7 @@ async def list_jobs(
         for record in running_records
         if record.progress_eta_seconds is not None
     ]
-    slot_seconds = (
-        max(1, round(sum(running_etas) / len(running_etas))) if running_etas else 60
-    )
+    slot_seconds = max(1, round(sum(running_etas) / len(running_etas))) if running_etas else 60
 
     list_ids_method = getattr(job_repository, "list_ids", None)
     if list_ids_method is None:
@@ -292,9 +253,7 @@ async def list_jobs(
         last_page_cursor: int | None = None
         while page_cursor is not None and len(jobs) < limit:
             page, page_cursor = await _maybe_await(
-                job_repository.list_records_page(
-                    cursor=page_cursor, limit=limit, newest_first=True
-                )
+                job_repository.list_records_page(cursor=page_cursor, limit=limit, newest_first=True)
             )
             last_page_cursor = page_cursor
             if not page:

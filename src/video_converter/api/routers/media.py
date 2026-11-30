@@ -39,9 +39,7 @@ _PROBE_SEMAPHORE = asyncio.Semaphore(4)
 _STREAMS_CACHE_TTL_SECONDS = 60
 _STREAMS_CACHE_MAX_ENTRIES = 512
 # (expiry, source mtime_ns, source size, response)
-_streams_probe_cache: dict[
-    tuple[str, str], tuple[float, int, int, MediaStreamsProbeResponse]
-] = {}
+_streams_probe_cache: dict[tuple[str, str], tuple[float, int, int, MediaStreamsProbeResponse]] = {}
 
 
 def _cached_streams_probe(
@@ -51,11 +49,7 @@ def _cached_streams_probe(
     if cached is None:
         return None
     expiry, cached_mtime, cached_size, result = cached
-    if (
-        expiry <= time.monotonic()
-        or cached_mtime != mtime_ns
-        or cached_size != size
-    ):
+    if expiry <= time.monotonic() or cached_mtime != mtime_ns or cached_size != size:
         _streams_probe_cache.pop(cache_key, None)
         return None
     return result

@@ -102,7 +102,12 @@ def test_probe_media_info_uses_one_ffprobe_call(monkeypatch: Any) -> None:
         "streams": [
             {"index": 0, "codec_type": "video", "codec_name": "h264"},
             {"index": 1, "codec_type": "audio", "codec_name": "aac", "channels": 2},
-            {"index": 3, "codec_type": "subtitle", "codec_name": "subrip", "tags": {"language": "eng"}},
+            {
+                "index": 3,
+                "codec_type": "subtitle",
+                "codec_name": "subrip",
+                "tags": {"language": "eng"},
+            },
         ],
     }
     calls: list[list[str]] = []

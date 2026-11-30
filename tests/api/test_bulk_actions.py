@@ -3,10 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 import video_converter.api.main as api
-from video_converter.core.config import JOB_KEY_PREFIX, JOBS_INDEX_KEY, QUEUE_NAME
-from video_converter.core.models import JobIdsRequest, JobRecord, JobStatus, now_iso
-
 from support import FakeJobRepository as _FakeJobRepository
+from video_converter.core.config import JOB_KEY_PREFIX
+from video_converter.core.models import JobIdsRequest, JobRecord, JobStatus, now_iso
 
 
 def _make_job(job_id: str, status: JobStatus) -> JobRecord:

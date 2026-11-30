@@ -6,7 +6,9 @@ from typing import Any
 from redis import asyncio as redis_async
 
 from video_converter.core.config import Settings
-from video_converter.core.job_repository_async import AsyncJobRepository
+from video_converter.core.job_repository_async import (
+    AsyncJobRepository as AsyncJobRepository,
+)
 from video_converter.core.storage import LocalFileStore
 
 

@@ -37,7 +37,9 @@ class AudioExport(StrEnum):
 
 def validate_audio_container(video: VideoExport, audio: AudioExport) -> None:
     if video == VideoExport.webm and audio not in {AudioExport.copy, AudioExport.opus}:
-        raise ValueError("WebM supports Opus audio or copy with an Opus fallback; choose Opus, MP4 or MKV")
+        raise ValueError(
+            "WebM supports Opus audio or copy with an Opus fallback; choose Opus, MP4 or MKV"
+        )
 
 
 class SubtitleExport(StrEnum):
@@ -418,7 +420,9 @@ class DiskSafetySettings(BaseModel):
 
 
 class UiPreferences(BaseModel):
-    theme: str = Field(default="dark", min_length=1, max_length=64, pattern="^[a-z0-9][a-z0-9_-]{0,63}$")
+    theme: str = Field(
+        default="dark", min_length=1, max_length=64, pattern="^[a-z0-9][a-z0-9_-]{0,63}$"
+    )
     density: str = Field(default="comfortable", pattern="^(comfortable|compact)$")
 
 
@@ -458,7 +462,9 @@ class OutputSettings(BaseModel):
 
 class SystemSettings(BaseModel):
     worker_concurrency: int = Field(default=1, ge=1, le=8)
-    worker_concurrency_limit: int = Field(default=1, ge=1, le=8, json_schema_extra={"readOnly": True})
+    worker_concurrency_limit: int = Field(
+        default=1, ge=1, le=8, json_schema_extra={"readOnly": True}
+    )
     default_export: DefaultExportSettings = Field(default_factory=DefaultExportSettings)
     auto_cleanup: AutoCleanupSettings = Field(default_factory=AutoCleanupSettings)
     output: OutputSettings = Field(default_factory=OutputSettings)

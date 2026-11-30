@@ -82,9 +82,7 @@ def test_retry_settings_reject_inverted_backoff_bounds() -> None:
         (507, "insufficient_storage"),
     ],
 )
-def test_structured_error_codes_cover_extended_statuses(
-    status_code: int, expected: str
-) -> None:
+def test_structured_error_codes_cover_extended_statuses(status_code: int, expected: str) -> None:
     assert error_code(HTTPException(status_code=status_code, detail="x")) == expected
 
 

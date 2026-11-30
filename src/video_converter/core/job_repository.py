@@ -9,8 +9,6 @@ from video_converter.core.job_repository_async import AsyncJobRepository
 from video_converter.core.job_repository_shared import (
     DEFAULT_STALE_RUNNING_SECONDS,
     RUNNING_JOBS_INDEX_KEY,
-    append_limited as _append_limited,
-    is_stale as _is_stale,
 )
 from video_converter.core.models import JobRecord, JobStatus, OutputLocation
 
@@ -145,9 +143,7 @@ class JobRepository:
         self, *, cursor: int = 0, limit: int = 100, newest_first: bool = True
     ) -> tuple[list[JobRecord], int | None]:
         return _run(
-            self._impl.list_records_page(
-                cursor=cursor, limit=limit, newest_first=newest_first
-            )
+            self._impl.list_records_page(cursor=cursor, limit=limit, newest_first=newest_first)
         )
 
     def count_running_jobs(self) -> int:
@@ -203,23 +199,13 @@ class JobRepository:
             )
         )
 
-    def schedule_retry(
-        self, record: JobRecord, *, delay_seconds: int, reason: str
-    ) -> bool:
-        return _run(
-            self._impl.schedule_retry(
-                record, delay_seconds=delay_seconds, reason=reason
-            )
-        )
+    def schedule_retry(self, record: JobRecord, *, delay_seconds: int, reason: str) -> bool:
+        return _run(self._impl.schedule_retry(record, delay_seconds=delay_seconds, reason=reason))
 
-    def requeue_due_retries(
-        self, *, current_time: datetime | None = None
-    ) -> list[JobRecord]:
+    def requeue_due_retries(self, *, current_time: datetime | None = None) -> list[JobRecord]:
         return _run(self._impl.requeue_due_retries(current_time=current_time))
 
-    def delete_terminal_before(
-        self, cutoff: datetime, on_delete: Any | None = None
-    ) -> int:
+    def delete_terminal_before(self, cutoff: datetime, on_delete: Any | None = None) -> int:
         return _run(self._impl.delete_terminal_before(cutoff, on_delete))
 
     def recover_stale_running_jobs(

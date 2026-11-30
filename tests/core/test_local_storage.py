@@ -39,9 +39,7 @@ def test_local_file_store_mget_skips_missing_and_expired_keys(tmp_path) -> None:
 def test_local_file_store_prunes_expired_kv_rows_on_write(tmp_path) -> None:
     store = LocalFileStore(tmp_path / "queue.sqlite3")
     store.set("old", "x", ex=1)
-    store._conn.execute(
-        "UPDATE kv SET expires_at = ? WHERE key = 'old'", (time.time() - 5,)
-    )
+    store._conn.execute("UPDATE kv SET expires_at = ? WHERE key = 'old'", (time.time() - 5,))
     store._next_expiry_prune = 0
 
     store.set("new", "y")
@@ -59,9 +57,7 @@ def test_local_file_store_tracks_list_lengths_without_count_per_push(tmp_path) -
     assert store.lrem("q", 1, "a") == 1
     assert store.rpush("q", "c") == 2
 
-    row = store._conn.execute(
-        "SELECT length FROM list_lengths WHERE key = 'q'"
-    ).fetchone()
+    row = store._conn.execute("SELECT length FROM list_lengths WHERE key = 'q'").fetchone()
     assert row is not None and int(row[0]) == 2
     assert store.lrange("q", 0, -1) == ["b", "c"]
 

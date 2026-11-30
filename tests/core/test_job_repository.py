@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+from support import FakeRedis as _FakeRedis
 from video_converter.core.config import (
     BATCH_JOBS_KEY_PREFIX,
     BATCHES_INDEX_KEY,
@@ -10,8 +11,6 @@ from video_converter.core.config import (
 )
 from video_converter.core.job_repository import RUNNING_JOBS_INDEX_KEY, JobRepository
 from video_converter.core.models import JobRecord, JobStatus, now_iso
-
-from support import FakeRedis as _FakeRedis
 
 
 def _make_job(
@@ -159,9 +158,7 @@ def test_schedule_retry_never_clears_an_existing_cancellation() -> None:
     stored.status = JobStatus.queued
     fake_redis.set(f"job:{record.id}", stored.model_dump_json())
 
-    scheduled = repository.schedule_retry(
-        stored, delay_seconds=30, reason="temporary failure"
-    )
+    scheduled = repository.schedule_retry(stored, delay_seconds=30, reason="temporary failure")
 
     assert scheduled is False
     current = repository.get(record.id)

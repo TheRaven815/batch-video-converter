@@ -22,11 +22,15 @@ from video_converter.core.config import (
 from video_converter.core.job_repository_shared import (
     DEFAULT_STALE_RUNNING_SECONDS,
     RUNNING_JOBS_INDEX_KEY,
-    append_limited as _append_limited,
-    is_stale as _is_stale,
     parse_job_record,
     running_index_operations,
     sync_running_index,
+)
+from video_converter.core.job_repository_shared import (
+    append_limited as _append_limited,
+)
+from video_converter.core.job_repository_shared import (
+    is_stale as _is_stale,
 )
 from video_converter.core.models import JobRecord, JobStatus, OutputLocation, now_iso
 
@@ -63,9 +67,7 @@ class AsyncJobRepository:
                     key,
                     expected_raw,
                     serialized,
-                    self._running_index_operations(
-                        record.id, previous_status, record.status
-                    ),
+                    self._running_index_operations(record.id, previous_status, record.status),
                 )
             )
         compare_and_set = getattr(self.storage, "compare_and_set", None)
@@ -166,7 +168,7 @@ class AsyncJobRepository:
                     records[job_id] = record
             return records
         values = await mget([f"{JOB_KEY_PREFIX}{job_id}" for job_id in ids])
-        for job_id, raw in zip(ids, values or []):
+        for job_id, raw in zip(ids, values or [], strict=False):
             if raw is None:
                 continue
             text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
@@ -270,9 +272,7 @@ class AsyncJobRepository:
                         # A retry-wait job is not on any queue list, and neither
                         # is a job that raced with the worker. Neither will ever
                         # observe cancel_requested, so cancel it immediately.
-                        processing = await self.storage.lrange(
-                            PROCESSING_QUEUE_NAME, 0, -1
-                        )
+                        processing = await self.storage.lrange(PROCESSING_QUEUE_NAME, 0, -1)
                         should_cancel = record.id not in {str(value) for value in processing}
                     if should_cancel:
                         cancelled = record.model_copy(deep=True)
@@ -368,17 +368,13 @@ class AsyncJobRepository:
     def _sync_running_index(
         self, pipe: Any, job_id: str, previous: JobStatus | None, current: JobStatus
     ) -> None:
-        sync_running_index(
-            pipe, job_id, previous, current, index_key=RUNNING_JOBS_INDEX_KEY
-        )
+        sync_running_index(pipe, job_id, previous, current, index_key=RUNNING_JOBS_INDEX_KEY)
 
     @staticmethod
     def _running_index_operations(
         job_id: str, previous: JobStatus | None, current: JobStatus
     ) -> list[tuple[str, tuple[Any, ...]]]:
-        return running_index_operations(
-            job_id, previous, current, index_key=RUNNING_JOBS_INDEX_KEY
-        )
+        return running_index_operations(job_id, previous, current, index_key=RUNNING_JOBS_INDEX_KEY)
 
     async def _publish_record(self, record: JobRecord) -> None:
         try:
@@ -441,7 +437,6 @@ class AsyncJobRepository:
             await self.requeue_existing(record)
             recovered.append(record)
         return recovered
-
 
     # -- worker-facing operations (sync facade delegates here) ---------------
 
@@ -577,9 +572,7 @@ class AsyncJobRepository:
         logger.warning("gave up updating job %s after repeated CAS conflicts", job_id)
         return None
 
-    async def schedule_retry(
-        self, record: JobRecord, *, delay_seconds: int, reason: str
-    ) -> bool:
+    async def schedule_retry(self, record: JobRecord, *, delay_seconds: int, reason: str) -> bool:
         key = f"{JOB_KEY_PREFIX}{record.id}"
         retry_at = datetime.now(timezone.utc) + timedelta(seconds=max(1, delay_seconds))
         for _ in range(8):
@@ -625,9 +618,7 @@ class AsyncJobRepository:
         logger.warning("could not schedule retry for job %s after CAS conflicts", record.id)
         return False
 
-    async def requeue_due_retries(
-        self, *, current_time: datetime | None = None
-    ) -> list[JobRecord]:
+    async def requeue_due_retries(self, *, current_time: datetime | None = None) -> list[JobRecord]:
         current_time = current_time or datetime.now(timezone.utc)
         requeued: list[JobRecord] = []
         for job_id in await self._index_members(RETRY_JOBS_INDEX_KEY):
@@ -652,9 +643,7 @@ class AsyncJobRepository:
             requeued.append(record)
         return requeued
 
-    async def delete_terminal_before(
-        self, cutoff: datetime, on_delete: Any | None = None
-    ) -> int:
+    async def delete_terminal_before(self, cutoff: datetime, on_delete: Any | None = None) -> int:
         deleted = 0
         for job_id in await self.list_ids():
             record = await self.get(job_id)
@@ -676,9 +665,7 @@ class AsyncJobRepository:
                     try:
                         on_delete(record)
                     except Exception:  # noqa: BLE001 - artifact cleanup is best-effort
-                        logger.warning(
-                            "job artifact cleanup failed for %s", job_id, exc_info=True
-                        )
+                        logger.warning("job artifact cleanup failed for %s", job_id, exc_info=True)
                 await self.delete(job_id)
                 deleted += 1
         return deleted

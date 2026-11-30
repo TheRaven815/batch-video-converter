@@ -1,4 +1,5 @@
 """P1 behavior regressions: persisted outcomes, subtitle selection, hardware and dispatch."""
+
 from __future__ import annotations
 
 import errno
@@ -21,8 +22,15 @@ from video_converter.worker import main as worker
 def runtime(tmp_path, monkeypatch):
     store = LocalFileStore(tmp_path / "queue.sqlite3")
     repo = JobRepository(store)
-    settings = worker.settings.model_copy(update={"data_root": tmp_path, "min_free_disk_bytes": 0, "worker_concurrency": 2})
-    for directory in (settings.input_dir, settings.temp_dir, settings.outputs_dir, settings.logs_dir):
+    settings = worker.settings.model_copy(
+        update={"data_root": tmp_path, "min_free_disk_bytes": 0, "worker_concurrency": 2}
+    )
+    for directory in (
+        settings.input_dir,
+        settings.temp_dir,
+        settings.outputs_dir,
+        settings.logs_dir,
+    ):
         directory.mkdir(parents=True, exist_ok=True)
     (settings.input_dir / "clip.mkv").write_bytes(b"media-boundary")
     monkeypatch.setattr(worker, "settings", settings)
@@ -40,8 +48,15 @@ def runtime(tmp_path, monkeypatch):
 
 def enqueue(repo, **options):
     timestamp = now_iso()
-    record = JobRecord(id="p1-job", status=JobStatus.queued, input_filename="clip.mkv", profile="h264_mp4",
-                       created_at=timestamp, updated_at=timestamp, **options)
+    record = JobRecord(
+        id="p1-job",
+        status=JobStatus.queued,
+        input_filename="clip.mkv",
+        profile="h264_mp4",
+        created_at=timestamp,
+        updated_at=timestamp,
+        **options,
+    )
     repo.enqueue(record)
     repo.dequeue(timeout=1)
     return record
@@ -61,9 +76,18 @@ def test_retry_null_or_missing_never_leaves_running(runtime, monkeypatch, retry,
     if failure == "missing":
         (settings.input_dir / "clip.mkv").unlink()
     else:
-        monkeypatch.setattr(worker, "_run_ffmpeg_with_progress", lambda *_a, **_kw: (
-            1, "Resource temporarily unavailable" if failure == "transient" else "Invalid data found when processing input"
-        ))
+        monkeypatch.setattr(
+            worker,
+            "_run_ffmpeg_with_progress",
+            lambda *_a, **_kw: (
+                1,
+                (
+                    "Resource temporarily unavailable"
+                    if failure == "transient"
+                    else "Invalid data found when processing input"
+                ),
+            ),
+        )
     worker.process_job(record.id)
     result = repo.get(record.id)
     assert result.status == (JobStatus.queued if failure == "transient" else JobStatus.failed)
@@ -72,7 +96,10 @@ def test_retry_null_or_missing_never_leaves_running(runtime, monkeypatch, retry,
     assert result.status != JobStatus.running
     if failure == "transient":
         from datetime import datetime
-        delay = (datetime.fromisoformat(result.next_retry_at) - datetime.fromisoformat(result.updated_at)).total_seconds()
+
+        delay = (
+            datetime.fromisoformat(result.next_retry_at) - datetime.fromisoformat(result.updated_at)
+        ).total_seconds()
         assert delay == pytest.approx(RetrySettings().initial_backoff_seconds, abs=1)
 
 
@@ -84,7 +111,9 @@ STREAMS = [
 
 
 def test_numeric_selection_precedence_order_and_bitmap_policy():
-    selected, warnings = worker._select_subtitle_streams(STREAMS, [7, 3, 7, 99], "tur", "embedded", "mp4")
+    selected, warnings = worker._select_subtitle_streams(
+        STREAMS, [7, 3, 7, 99], "tur", "embedded", "mp4"
+    )
     assert [s["index"] for s in selected] == [7, 3]
     assert warnings == ["Requested subtitle index 99 was not found"]
     selected, warnings = worker._select_subtitle_streams(STREAMS, None, "eng", "embedded", "mp4")
@@ -98,17 +127,27 @@ def test_numeric_selection_precedence_order_and_bitmap_policy():
         assert not selected and "cannot be exported" in warnings[0]
 
 
-@pytest.mark.parametrize("streams,language,indexes,warning", [
-    (STREAMS, "jpn", None, "language jpn"),
-    (None, "eng", None, "probe failed"),
-    ([], None, None, "No subtitle"),
-    (STREAMS, None, [9], "cannot be exported"),
-])
-def test_missing_subtitles_persist_completed_warning(runtime, monkeypatch, streams, language, indexes, warning):
+@pytest.mark.parametrize(
+    "streams,language,indexes,warning",
+    [
+        (STREAMS, "jpn", None, "language jpn"),
+        (None, "eng", None, "probe failed"),
+        ([], None, None, "No subtitle"),
+        (STREAMS, None, [9], "cannot be exported"),
+    ],
+)
+def test_missing_subtitles_persist_completed_warning(
+    runtime, monkeypatch, streams, language, indexes, warning
+):
     _store, repo, settings = runtime
     monkeypatch.setattr(worker, "_probe_subtitle_streams", lambda _path: streams)
     monkeypatch.setattr(worker, "_run_ffmpeg_with_progress", video_success)
-    record = enqueue(repo, subtitle_export="embedded", subtitle_language=language, subtitle_stream_indexes=indexes)
+    record = enqueue(
+        repo,
+        subtitle_export="embedded",
+        subtitle_language=language,
+        subtitle_stream_indexes=indexes,
+    )
     worker.process_job(record.id)
     result = repo.get(record.id)
     assert result.status == JobStatus.completed
@@ -122,10 +161,14 @@ def test_srt_failure_keeps_published_video(runtime, monkeypatch, sidecar_failure
     _store, repo, settings = runtime
     monkeypatch.setattr(worker, "_probe_subtitle_streams", lambda _path: STREAMS)
     monkeypatch.setattr(worker, "_run_ffmpeg_with_progress", video_success)
+
     def sidecar(_job_id, _input, indexes, targets):
         assert len(indexes) == len(targets) == 1
         assert indexes == [3]
-        assert (settings.outputs_dir / worker._build_output_path(settings.input_dir / "clip.mkv", "mp4", "p1-job").name).exists()
+        assert (
+            settings.outputs_dir
+            / worker._build_output_path(settings.input_dir / "clip.mkv", "mp4", "p1-job").name
+        ).exists()
         if sidecar_failure == "cancelled":
             raise worker._SubtitleExtractionCancelled("SRT export cancelled")
         if sidecar_failure == "executable":
@@ -133,6 +176,7 @@ def test_srt_failure_keeps_published_video(runtime, monkeypatch, sidecar_failure
         if sidecar_failure == "exit":
             raise RuntimeError("subtitle failure")
         # "missing": the pass "succeeded" but produced no usable SRT.
+
     monkeypatch.setattr(worker, "_extract_subtitle_sidecars", sidecar)
     record = enqueue(repo, subtitle_export="separate_srt", subtitle_stream_indexes=[3])
     worker.process_job(record.id)
@@ -214,23 +258,36 @@ def test_fallback_preserves_numeric_subtitles(runtime, monkeypatch, fallback):
     _store, repo, _settings = runtime
     monkeypatch.setattr(worker, "_probe_subtitle_streams", lambda _path: STREAMS)
     monkeypatch.setattr(worker, "_hardware_encoders", ["h264_v4l2m2m"])
-    monkeypatch.setattr(worker, "_probe_video_codec", lambda _path: "h264" if fallback == "copy" else "vp9")
+    monkeypatch.setattr(
+        worker, "_probe_video_codec", lambda _path: "h264" if fallback == "copy" else "vp9"
+    )
     commands = []
+
     def run(job_id, command, **kwargs):
         commands.append(command)
         if len(commands) == 1:
             return 1, "encode unavailable"
         return video_success(job_id, command, **kwargs)
+
     monkeypatch.setattr(worker, "_run_ffmpeg_with_progress", run)
-    record = enqueue(repo, subtitle_export="embedded", subtitle_stream_indexes=[7, 3, 7], subtitle_language="tur")
+    record = enqueue(
+        repo, subtitle_export="embedded", subtitle_stream_indexes=[7, 3, 7], subtitle_language="tur"
+    )
     worker.process_job(record.id)
     result = repo.get(record.id)
     assert result.status == JobStatus.completed and result.hardware_acceleration_used is None
     assert len(commands) == 2
-    assert commands[0][commands[0].index("-c:v") + 1] == ("copy" if fallback == "copy" else "h264_v4l2m2m")
+    assert commands[0][commands[0].index("-c:v") + 1] == (
+        "copy" if fallback == "copy" else "h264_v4l2m2m"
+    )
     assert commands[1][commands[1].index("-c:v") + 1] == "libx264"
     for command in commands:
-        assert [command[i + 1] for i, part in enumerate(command) if part == "-map"] == ["0:v:0", "0:a:0?", "0:7", "0:3"]
+        assert [command[i + 1] for i, part in enumerate(command) if part == "-map"] == [
+            "0:v:0",
+            "0:a:0?",
+            "0:7",
+            "0:3",
+        ]
         assert not any("language:" in part for part in command)
 
 
@@ -280,14 +337,25 @@ def test_explicit_video_copy_failure_does_not_reencode(runtime, monkeypatch):
     assert "Video copy (remux) failed" in result.error_message
 
 
-@pytest.mark.parametrize("quality,available,expected", [(0, True, "cannot honor CRF"), (None, False, "unavailable"), (None, True, "V4L2 encoding failed")])
-def test_explicit_hardware_never_silently_falls_back(runtime, monkeypatch, quality, available, expected):
+@pytest.mark.parametrize(
+    "quality,available,expected",
+    [
+        (0, True, "cannot honor CRF"),
+        (None, False, "unavailable"),
+        (None, True, "V4L2 encoding failed"),
+    ],
+)
+def test_explicit_hardware_never_silently_falls_back(
+    runtime, monkeypatch, quality, available, expected
+):
     _store, repo, _settings = runtime
     monkeypatch.setattr(worker, "_hardware_encoders", ["h264_v4l2m2m"] if available else [])
     calls = []
+
     def run(*args, **_kwargs):
         calls.append(args)
         return 1, "driver failure"
+
     monkeypatch.setattr(worker, "_run_ffmpeg_with_progress", run)
     record = enqueue(repo, hardware_acceleration="v4l2m2m", quality_crf=quality)
     worker.process_job(record.id)
@@ -301,6 +369,7 @@ def test_hardware_failure_does_not_fallback_during_stop(runtime, monkeypatch, st
     _store, repo, _settings = runtime
     monkeypatch.setattr(worker, "_hardware_encoders", ["h264_v4l2m2m"])
     calls = []
+
     def run(job_id, *_args, **_kwargs):
         calls.append(job_id)
         if stop == "shutdown":
@@ -310,29 +379,49 @@ def test_hardware_failure_does_not_fallback_during_stop(runtime, monkeypatch, st
             current.cancel_requested = True
             repo.persist(current)
         return 130, "interrupted"
+
     monkeypatch.setattr(worker, "_run_ffmpeg_with_progress", run)
     record = enqueue(repo)
     worker.process_job(record.id)
     assert len(calls) == 1
-    assert repo.get(record.id).status == (JobStatus.queued if stop == "shutdown" else JobStatus.cancelled)
+    assert repo.get(record.id).status == (
+        JobStatus.queued if stop == "shutdown" else JobStatus.cancelled
+    )
 
 
 def test_hardware_capability_requires_successful_encode(monkeypatch):
     def probe(command, **kwargs):
         assert "-encoders" not in command and "-frames:v" in command
         assert kwargs["timeout"] == 10
-        return subprocess.CompletedProcess(command, 0 if "h264_v4l2m2m" in command else 1, stdout="hevc_v4l2m2m")
+        return subprocess.CompletedProcess(
+            command, 0 if "h264_v4l2m2m" in command else 1, stdout="hevc_v4l2m2m"
+        )
+
     monkeypatch.setattr(worker.subprocess, "run", probe)
     assert worker._probe_hardware_encoders() == ["h264_v4l2m2m"]
+
     def timeout(command, **kwargs):
         raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
     monkeypatch.setattr(worker.subprocess, "run", timeout)
     assert worker._probe_hardware_encoders() == []
 
 
-@pytest.mark.parametrize("profile,container", [("h264_mp4", "mp4"), ("h265_mp4", "mkv"), ("vp9_webm", "webm")])
+@pytest.mark.parametrize(
+    "profile,container", [("h264_mp4", "mp4"), ("h265_mp4", "mkv"), ("vp9_webm", "webm")]
+)
 def test_decoder_filter_and_encoder_thread_scopes(profile, container):
-    command = worker._ffmpeg_command(Path("input.mkv"), Path(f"output.{container}"), profile, container, "opus" if container == "webm" else "aac", "none", None, ffmpeg_threads=2, resolution="480p")
+    command = worker._ffmpeg_command(
+        Path("input.mkv"),
+        Path(f"output.{container}"),
+        profile,
+        container,
+        "opus" if container == "webm" else "aac",
+        "none",
+        None,
+        ffmpeg_threads=2,
+        resolution="480p",
+    )
     positions = [i for i, part in enumerate(command) if part == "-threads"]
     assert positions[0] < command.index("-i") < positions[1]
     assert [command[i + 1] for i in positions] == ["2", "2"]
@@ -359,7 +448,17 @@ def test_lowering_dispatch_keeps_running_jobs_and_blocks_new(runtime, monkeypatc
     finished = [threading.Event() for _ in range(3)]
     timestamp = now_iso()
     for i in range(3):
-        repo.enqueue(JobRecord(id=str(i), status=JobStatus.queued, input_filename="clip.mkv", profile="h264_mp4", created_at=timestamp, updated_at=timestamp))
+        repo.enqueue(
+            JobRecord(
+                id=str(i),
+                status=JobStatus.queued,
+                input_filename="clip.mkv",
+                profile="h264_mp4",
+                created_at=timestamp,
+                updated_at=timestamp,
+            )
+        )
+
     def process(job_id):
         index = int(job_id)
         started[index].set()
@@ -367,6 +466,7 @@ def test_lowering_dispatch_keeps_running_jobs_and_blocks_new(runtime, monkeypatc
             assert release[index].wait(10)
         finally:
             finished[index].set()
+
     monkeypatch.setattr(worker, "process_job", process)
     with ThreadPoolExecutor(max_workers=1) as executor:
         loop = executor.submit(worker._run_concurrent, 8)
@@ -397,7 +497,9 @@ def test_legacy_webm_explicit_audio_is_rejected(audio):
 
 def test_fresh_attempt_clears_stale_warning_and_hardware(runtime, monkeypatch):
     _store, repo, _settings = runtime
-    record = enqueue(repo, warnings=["Prior attempt subtitle failure"], hardware_acceleration_used="h264_v4l2m2m")
+    record = enqueue(
+        repo, warnings=["Prior attempt subtitle failure"], hardware_acceleration_used="h264_v4l2m2m"
+    )
     monkeypatch.setattr(worker, "_run_ffmpeg_with_progress", video_success)
     worker.process_job(record.id)
     result = repo.get(record.id)
@@ -411,9 +513,11 @@ def test_explicit_hardware_copy_eligible_source_still_encodes(runtime, monkeypat
     monkeypatch.setattr(worker, "_probe_video_codec", lambda _path: "h264")
     monkeypatch.setattr(worker, "_hardware_encoders", ["h264_v4l2m2m"])
     commands = []
+
     def run(job_id, command, **kwargs):
         commands.append(command)
         return video_success(job_id, command, **kwargs)
+
     monkeypatch.setattr(worker, "_run_ffmpeg_with_progress", run)
     record = enqueue(repo, hardware_acceleration="v4l2m2m")
     worker.process_job(record.id)
@@ -431,16 +535,12 @@ def test_output_settings_default_to_app_outputs_without_deletion():
 
 def test_temp_output_stays_beside_source_in_source_dir_mode(tmp_path):
     output = tmp_path / "clip.12345678.mp4"
-    temp = worker._build_temp_output_path(
-        output, "job-id", worker.OutputLocation.source_dir
-    )
+    temp = worker._build_temp_output_path(output, "job-id", worker.OutputLocation.source_dir)
     assert temp.parent == tmp_path
     assert temp.suffix == ".mp4"
     assert temp.name.startswith(".bvc-")
 
-    staged = worker._build_temp_output_path(
-        output, "job-id", worker.OutputLocation.outputs_dir
-    )
+    staged = worker._build_temp_output_path(output, "job-id", worker.OutputLocation.outputs_dir)
     assert staged.parent == worker.settings.temp_dir
 
 
@@ -513,7 +613,12 @@ def test_source_dir_output_and_optional_source_delete(tmp_path, monkeypatch, del
             "min_free_disk_bytes": 0,
         }
     )
-    for directory in (settings.input_dir, settings.temp_dir, settings.outputs_dir, settings.logs_dir):
+    for directory in (
+        settings.input_dir,
+        settings.temp_dir,
+        settings.outputs_dir,
+        settings.logs_dir,
+    ):
         directory.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(worker, "settings", settings)
     monkeypatch.setattr(worker, "storage_client", store)

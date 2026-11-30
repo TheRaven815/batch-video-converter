@@ -11,6 +11,7 @@ These tests exercise all code paths in FFmpeg command generation:
 from __future__ import annotations
 
 from pathlib import Path
+
 import pytest
 
 from video_converter.worker.main import _ffmpeg_command
@@ -816,8 +817,15 @@ def test_skip_existing(tmp_path, monkeypatch) -> None:
 )
 def test_video_changes_override_copy_preference(options, flag, value) -> None:
     cmd = _ffmpeg_command(
-        INPUT, OUTPUT_MP4, "h264_mp4", "mp4", "aac", "none", None,
-        prefer_stream_copy_video=True, **options,
+        INPUT,
+        OUTPUT_MP4,
+        "h264_mp4",
+        "mp4",
+        "aac",
+        "none",
+        None,
+        prefer_stream_copy_video=True,
+        **options,
     )
     assert _extract(cmd, "-c:v") == "libx264"
     assert _extract(cmd, flag) == value
@@ -827,9 +835,16 @@ def test_video_changes_override_copy_preference(options, flag, value) -> None:
 @pytest.mark.parametrize("mode,codec", [("aac", "aac"), ("mp3", "libmp3lame"), ("opus", "libopus")])
 def test_audio_explicit_codec_and_bitrate(selected, mode, codec) -> None:
     cmd = _ffmpeg_command(
-        INPUT, OUTPUT_MKV, "h264_mp4", "mkv", mode, "none", None,
+        INPUT,
+        OUTPUT_MKV,
+        "h264_mp4",
+        "mkv",
+        mode,
+        "none",
+        None,
         audio_stream_indexes=[2] if selected else None,
-        audio_codec_map={2: "flac"}, audio_channels_map={2: 6},
+        audio_codec_map={2: "flac"},
+        audio_channels_map={2: 6},
         audio_bitrate_kbps=160,
     )
     suffix = ":0" if selected else ""
@@ -838,14 +853,24 @@ def test_audio_explicit_codec_and_bitrate(selected, mode, codec) -> None:
 
 
 @pytest.mark.parametrize("selected", [False, True])
-@pytest.mark.parametrize("container,source_codec,encoder", [("mp4", "aac", "aac"), ("mkv", "flac", "aac"), ("webm", "opus", "libopus")])
+@pytest.mark.parametrize(
+    "container,source_codec,encoder",
+    [("mp4", "aac", "aac"), ("mkv", "flac", "aac"), ("webm", "opus", "libopus")],
+)
 def test_copy_downmix_encodes_stereo(selected, container, source_codec, encoder) -> None:
     cmd = _ffmpeg_command(
-        INPUT, OUTPUT_MKV.with_suffix(f".{container}"), "h264_mp4", container,
-        "copy", "none", None,
+        INPUT,
+        OUTPUT_MKV.with_suffix(f".{container}"),
+        "h264_mp4",
+        container,
+        "copy",
+        "none",
+        None,
         audio_stream_indexes=[2] if selected else None,
-        audio_codec_map={2: source_codec}, audio_channels_map={2: 6},
-        audio_channel_mode="downmix2", audio_bitrate_kbps=160,
+        audio_codec_map={2: source_codec},
+        audio_channels_map={2: 6},
+        audio_channel_mode="downmix2",
+        audio_bitrate_kbps=160,
     )
     suffix = ":0" if selected else ""
     assert _extract(cmd, f"-c:a{suffix}") == encoder
@@ -855,8 +880,15 @@ def test_copy_downmix_encodes_stereo(selected, container, source_codec, encoder)
 
 def test_selected_audio_order_preserved_and_duplicates_removed() -> None:
     cmd = _ffmpeg_command(
-        INPUT, OUTPUT_MKV, "h264_mp4", "mkv", "aac", "embedded", "eng",
-        audio_stream_indexes=[3, 1, 3], audio_codec_map={3: "flac", 1: "aac"},
+        INPUT,
+        OUTPUT_MKV,
+        "h264_mp4",
+        "mkv",
+        "aac",
+        "embedded",
+        "eng",
+        audio_stream_indexes=[3, 1, 3],
+        audio_codec_map={3: "flac", 1: "aac"},
         subtitle_stream_indexes=[4],
     )
     maps = [cmd[i + 1] for i, token in enumerate(cmd) if token == "-map"]

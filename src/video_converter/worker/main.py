@@ -11,7 +11,8 @@ import tempfile
 import threading
 import time
 from collections import defaultdict, deque
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait as wait_futures
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,7 @@ from video_converter.core.models import (
 )
 from video_converter.core.path_validation import validate_source_path
 from video_converter.core.storage import create_storage_client, is_redis_storage
-from video_converter.worker.mp4_fix import fix_mp4
+from video_converter.worker.mp4_fix import fix_mp4 as fix_mp4
 
 settings = get_settings()
 ensure_runtime_dirs(settings)
@@ -267,9 +268,7 @@ def _build_output_path(
     ext = f".{video_export}" if video_export in {"mp4", "mkv", "webm"} else ".mp4"
     filename = f"{input_path.stem}.{job_id[:8]}{ext}"
     directory = (
-        input_path.parent
-        if output_location == OutputLocation.source_dir
-        else settings.outputs_dir
+        input_path.parent if output_location == OutputLocation.source_dir else settings.outputs_dir
     )
     return directory / filename
 
@@ -303,9 +302,7 @@ def _delete_source_after_success(input_path: Path, output_path: Path) -> None:
     input_path.unlink()
 
 
-def _ensure_output_directory_writable(
-    directory: Path, *, source_dir: bool = False
-) -> None:
+def _ensure_output_directory_writable(directory: Path, *, source_dir: bool = False) -> None:
     """Fail fast when the output directory cannot be written.
 
     Docker media binds are read-only by default, so source-folder output
@@ -329,9 +326,7 @@ def _ensure_output_directory_writable(
                 if source_dir
                 else " Check the output folder permissions and free space."
             )
-            raise RuntimeError(
-                f"Output folder is not writable: {directory}.{hint}"
-            ) from exc
+            raise RuntimeError(f"Output folder is not writable: {directory}.{hint}") from exc
         raise
     finally:
         if probe_path is not None:
@@ -460,8 +455,6 @@ def _probe_subtitle_streams(input_path: Path) -> list[dict[str, Any]] | None:
             }
         )
     return result
-
-
 
 
 def _parse_probe_streams(payload: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
@@ -626,7 +619,6 @@ def _calculate_bitrate(channels: int | None) -> str:
     return f"{96 * ch}k"
 
 
-
 def _audio_copy_fallback(
     audio_export: str,
     video_export: str,
@@ -722,7 +714,11 @@ def _build_audio_ffmpeg_args(
             channels = 2
         # Clamp
         channels = max(1, min(8, channels))
-        bitrate = f"{audio_bitrate_kbps}k" if audio_bitrate_kbps is not None else _calculate_bitrate(channels)
+        bitrate = (
+            f"{audio_bitrate_kbps}k"
+            if audio_bitrate_kbps is not None
+            else _calculate_bitrate(channels)
+        )
         mode = _audio_copy_fallback(audio_export, video_export, codec_norm)
         if mode == "copy" and audio_channel_mode == "downmix2":
             mode = "opus" if video_export == "webm" else "aac"
@@ -742,7 +738,10 @@ def _subtitle_codec_for_container(output_path: Path) -> str:
 def _srt_suffix_for_lang(lang: str, count: int) -> str:
     """Legacy suffix: first occurrence '.<lang>.srt', next '.<lang><count>.srt'."""
     normalized = str(lang or "und").strip().lower() or "und"
-    normalized = "".join(char for char in normalized if char.isascii() and (char.isalnum() or char in "_-")) or "und"
+    normalized = (
+        "".join(char for char in normalized if char.isascii() and (char.isalnum() or char in "_-"))
+        or "und"
+    )
     return f".{normalized}.srt" if count == 0 else f".{normalized}{count}.srt"
 
 
@@ -815,7 +814,9 @@ def _ffmpeg_command(
             "medium": "2",
             "slow": "1",
         }.get(encoder_preset or "veryfast", "4")
-        cmd.extend(["-c:v", "libvpx-vp9", "-deadline", "good", "-cpu-used", vp9_cpu_used, "-row-mt", "1"])
+        cmd.extend(
+            ["-c:v", "libvpx-vp9", "-deadline", "good", "-cpu-used", vp9_cpu_used, "-row-mt", "1"]
+        )
     else:
         cmd.extend(["-c:v", "libx264", "-preset", encoder_preset or "veryfast"])
         if effective_crf != 0:
@@ -842,8 +843,13 @@ def _ffmpeg_command(
 
     # -- multi-audio handling (backward compatible) ---------------------------------
     audio_maps, audio_codec_args = _build_audio_ffmpeg_args(
-        video_export, audio_stream_indexes, audio_codec_map, audio_channels_map,
-        audio_channel_mode, audio_export, audio_bitrate_kbps,
+        video_export,
+        audio_stream_indexes,
+        audio_codec_map,
+        audio_channels_map,
+        audio_channel_mode,
+        audio_export,
+        audio_bitrate_kbps,
     )
     has_multi_audio = bool(audio_maps)
 
@@ -863,7 +869,11 @@ def _ffmpeg_command(
     if subtitle_export == "embedded":
         if subtitle_stream_indexes is None:
             selected, _warnings = _select_subtitle_streams(
-                _probe_subtitle_streams(input_path), None, subtitle_language, "embedded", video_export
+                _probe_subtitle_streams(input_path),
+                None,
+                subtitle_language,
+                "embedded",
+                video_export,
             )
             subtitle_stream_indexes = [stream["index"] for stream in selected]
         if not has_multi_audio:
@@ -1000,7 +1010,7 @@ def _extract_subtitle_sidecars(
         "-i",
         str(input_path),
     ]
-    for index, target in zip(indexes, targets):
+    for index, target in zip(indexes, targets, strict=True):
         cmd.extend(["-map", f"0:{index}", "-c:s", "srt", "-threads", threads, str(target)])
 
     log_path = settings.temp_dir / f"{job_id}-srt.log"
@@ -1010,9 +1020,7 @@ def _extract_subtitle_sidecars(
     with log_path.open("w+b") as error_log:
         if _is_cancel_requested(job_id) or _shutdown.is_shutting_down:
             raise _SubtitleExtractionCancelled("SRT export cancelled")
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.DEVNULL, stderr=error_log, text=True
-        )
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=error_log, text=True)
         _shutdown.register_proc(job_id, proc)
         try:
             while True:
@@ -1399,9 +1407,7 @@ def process_job(job_id: str) -> None:
             )
             output_settings = _resolve_output_settings()
             output_location = output_settings.location
-            output_path = _build_output_path(
-                input_path, video_export, job_id, output_location
-            )
+            output_path = _build_output_path(input_path, video_export, job_id, output_location)
             if output_path.resolve() == input_path.resolve():
                 raise RuntimeError("Output path must differ from the source file")
             # Skip existing output when requested
@@ -1429,9 +1435,7 @@ def process_job(job_id: str) -> None:
             # Source-folder mode encodes directly into the destination folder;
             # app-output mode stages under DATA_ROOT/temp. Either way the final
             # name only appears after a successful publish.
-            temp_output_path = _build_temp_output_path(
-                output_path, job_id, output_location
-            )
+            temp_output_path = _build_temp_output_path(output_path, job_id, output_location)
             temp_output_path.parent.mkdir(parents=True, exist_ok=True)
             _ensure_output_disk_space(
                 output_path,
@@ -1462,8 +1466,11 @@ def process_job(job_id: str) -> None:
             subtitle_stream_indexes: list[int] = []
             if subtitle_export in {"embedded", "separate_srt"}:
                 selected_subtitles, subtitle_warnings = _select_subtitle_streams(
-                    subtitle_probe, data.get("subtitle_stream_indexes"),
-                    subtitle_language, subtitle_export, video_export,
+                    subtitle_probe,
+                    data.get("subtitle_stream_indexes"),
+                    subtitle_language,
+                    subtitle_export,
+                    video_export,
                 )
                 subtitle_stream_indexes = [stream["index"] for stream in selected_subtitles]
                 for warning in subtitle_warnings:
@@ -1472,9 +1479,7 @@ def process_job(job_id: str) -> None:
             quality_crf = data.get("quality_crf")
             quality_crf = int(quality_crf) if quality_crf is not None else None
             raw_audio_bitrate = data.get("audio_bitrate_kbps")
-            audio_bitrate_kbps = (
-                int(raw_audio_bitrate) if raw_audio_bitrate is not None else None
-            )
+            audio_bitrate_kbps = int(raw_audio_bitrate) if raw_audio_bitrate is not None else None
             copy_video = bool(data.get("copy_video"))
             target_video_bitrate = data.get("target_video_bitrate")
             resolution = str(data.get("resolution") or "original")
@@ -1509,16 +1514,29 @@ def process_job(job_id: str) -> None:
                 # hardware request instead of failing on unavailable V4L2.
                 hardware_request = "disabled"
             hardware_encoder: str | None = None
-            requested_encoder = {"h264_mp4": "h264_v4l2m2m", "h264_mkv": "h264_v4l2m2m", "h265_mp4": "hevc_v4l2m2m"}.get(profile)
+            requested_encoder = {
+                "h264_mp4": "h264_v4l2m2m",
+                "h264_mkv": "h264_v4l2m2m",
+                "h265_mp4": "hevc_v4l2m2m",
+            }.get(profile)
             hardware_compatible = quality_crf is None or bool(target_video_bitrate)
             if not copy_video and hardware_request == "v4l2m2m":
                 if not hardware_compatible:
-                    raise ValueError("Explicit V4L2 encoding cannot honor CRF; select bitrate or software encoding")
+                    raise ValueError(
+                        "Explicit V4L2 encoding cannot honor CRF; select bitrate or software encoding"
+                    )
                 if requested_encoder not in _available_hardware_encoders():
-                    raise ValueError(f"Explicit V4L2 encoding unavailable for {profile}; hardware encode probe failed")
+                    raise ValueError(
+                        f"Explicit V4L2 encoding unavailable for {profile}; hardware encode probe failed"
+                    )
                 prefer_stream_copy_video = False
-            if (not copy_video and hardware_request != "disabled" and hardware_compatible
-                    and requested_encoder in _available_hardware_encoders() and not prefer_stream_copy_video):
+            if (
+                not copy_video
+                and hardware_request != "disabled"
+                and hardware_compatible
+                and requested_encoder in _available_hardware_encoders()
+                and not prefer_stream_copy_video
+            ):
                 hardware_encoder = requested_encoder
             if hardware_encoder is not None:
                 current_record = job_repository.get(job_id)
@@ -1539,9 +1557,7 @@ def process_job(job_id: str) -> None:
             audio_channels_map: dict[int, int | None] | None = None
             if audio_stream_indexes:
                 all_streams = (
-                    media_info
-                    if media_info is not None
-                    else _probe_all_streams(input_path)
+                    media_info if media_info is not None else _probe_all_streams(input_path)
                 )
                 if all_streams is not None:
                     audio_codec_map = {}
@@ -1604,11 +1620,18 @@ def process_job(job_id: str) -> None:
                 if (
                     return_code not in {0, 130}
                     and not copy_video
-                    and (prefer_stream_copy_video or (hardware_encoder and hardware_request == "auto"))
+                    and (
+                        prefer_stream_copy_video
+                        or (hardware_encoder and hardware_request == "auto")
+                    )
                     and not _is_cancel_requested(job_id)
                     and not _shutdown.is_shutting_down
                 ):
-                    fallback_reason = "Stream copy failed" if prefer_stream_copy_video else "Hardware encode failed"
+                    fallback_reason = (
+                        "Stream copy failed"
+                        if prefer_stream_copy_video
+                        else "Hardware encode failed"
+                    )
                     job_logger.warning("%s, falling back to software re-encode", fallback_reason)
                     hardware_encoder = None
                     current_record = job_repository.get(job_id)
@@ -1727,10 +1750,7 @@ def process_job(job_id: str) -> None:
                     else:
                         for index, temp_srt, subtitle_output in plan:
                             try:
-                                if (
-                                    not temp_srt.exists()
-                                    or temp_srt.stat().st_size == 0
-                                ):
+                                if not temp_srt.exists() or temp_srt.stat().st_size == 0:
                                     raise RuntimeError("SRT file missing or empty")
                                 _atomic_move(temp_srt, subtitle_output)
                             except (OSError, RuntimeError) as exc:
@@ -1757,7 +1777,11 @@ def process_job(job_id: str) -> None:
                     JobStatus.completed,
                     progress_percent=100,
                     progress_phase="completed",
-                    progress_message="Conversion completed with warnings" if has_warnings else "Conversion completed",
+                    progress_message=(
+                        "Conversion completed with warnings"
+                        if has_warnings
+                        else "Conversion completed"
+                    ),
                     output_filename=output_path.name,
                     output_location=output_location,
                 )
@@ -1790,7 +1814,9 @@ def process_job(job_id: str) -> None:
             current = job_repository.get(job_id)
             raw_retry = _runtime_settings().get("retry")
             try:
-                retry_settings = RetrySettings.model_validate(raw_retry if isinstance(raw_retry, dict) else {})
+                retry_settings = RetrySettings.model_validate(
+                    raw_retry if isinstance(raw_retry, dict) else {}
+                )
             except ValueError:
                 retry_settings = RetrySettings()
             max_attempts = current.max_attempts if current else retry_settings.max_attempts
@@ -1966,9 +1992,7 @@ def _cleanup_outputs(
                     sidecar.unlink()
                     deleted += 1
                 except OSError:
-                    logger.exception(
-                        "failed to delete sidecar %s", sidecar, extra={"job_id": "-"}
-                    )
+                    logger.exception("failed to delete sidecar %s", sidecar, extra={"job_id": "-"})
             for thumbnail_name in (f"{path.name}.jpg", f"{path.stem}.jpg"):
                 if thumbnails_dir is None:
                     break
@@ -1994,11 +2018,35 @@ def _probe_hardware_encoders() -> list[str]:
     for encoder in ("h264_v4l2m2m", "hevc_v4l2m2m"):
         try:
             result = subprocess.run(
-                ["ffmpeg", "-hide_banner", "-v", "error", "-nostdin",
-                 "-f", "lavfi", "-i", "color=size=128x128:rate=5", "-frames:v", "2",
-                 "-an", "-pix_fmt", "yuv420p", "-c:v", encoder, "-b:v", "1M",
-                 "-threads", "1", "-f", "null", "-"],
-                capture_output=True, text=True, check=False, timeout=10,
+                [
+                    "ffmpeg",
+                    "-hide_banner",
+                    "-v",
+                    "error",
+                    "-nostdin",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=size=128x128:rate=5",
+                    "-frames:v",
+                    "2",
+                    "-an",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:v",
+                    encoder,
+                    "-b:v",
+                    "1M",
+                    "-threads",
+                    "1",
+                    "-f",
+                    "null",
+                    "-",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
             )
         except (OSError, subprocess.TimeoutExpired):
             continue

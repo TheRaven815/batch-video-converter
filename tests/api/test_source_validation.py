@@ -73,9 +73,7 @@ def test_source_payload_rejects_empty_payload() -> None:
     assert exc.value.status_code == 422
 
 
-def test_source_payload_rejects_input_filename_traversal(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
+def test_source_payload_rejects_input_filename_traversal(tmp_path: Path, monkeypatch: Any) -> None:
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
     (tmp_path / "outside.mp4").write_text("x", encoding="utf-8")

@@ -3,9 +3,8 @@ from typing import Any
 from fastapi import Response
 
 import video_converter.api.main as api
-from video_converter.core.models import JobRecord, JobStatus, now_iso
-
 from support import FakeJobRepository as _FakeJobRepository
+from video_converter.core.models import JobRecord, JobStatus, now_iso
 
 
 def _make_job(

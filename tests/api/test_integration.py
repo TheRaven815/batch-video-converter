@@ -7,11 +7,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 import video_converter.api.main as api
+from support import FakeRedis as _FakeRedis
 from video_converter.core.config import JOB_KEY_PREFIX, JOBS_INDEX_KEY, QUEUE_NAME, MediaRoot
 from video_converter.core.job_repository import JobRepository
 from video_converter.core.models import JobRecord, JobStatus, now_iso
-
-from support import FakeRedis as _FakeRedis
 
 
 @pytest.fixture()
@@ -94,13 +93,13 @@ def _persist_records(fake_redis: _FakeRedis, records: list[JobRecord]) -> None:
             fake_redis.rpush(QUEUE_NAME, record.id)
 
 
-
-
 def test_system_settings_persist_extended_payload(
-    integration_client: tuple[TestClient, _FakeRedis, Path], monkeypatch: pytest.MonkeyPatch,
+    integration_client: tuple[TestClient, _FakeRedis, Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, fake_redis, _ = integration_client
     import video_converter.api.routes as routes
+
     monkeypatch.setattr(routes.settings, "worker_concurrency", 3)
     payload = {
         "worker_concurrency": 3,
@@ -132,10 +131,12 @@ def test_system_settings_persist_extended_payload(
 
 
 def test_system_settings_accept_legacy_worker_only_payload(
-    integration_client: tuple[TestClient, _FakeRedis, Path], monkeypatch: pytest.MonkeyPatch,
+    integration_client: tuple[TestClient, _FakeRedis, Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, _, _ = integration_client
     import video_converter.api.routes as routes
+
     monkeypatch.setattr(routes.settings, "worker_concurrency", 3)
 
     response = client.post("/api/v1/settings", json={"worker_concurrency": 2})
@@ -461,11 +462,18 @@ def test_job_quality_rejects_out_of_range_values(
 
 
 @pytest.mark.parametrize("audio", ["aac", "mp3"])
-@pytest.mark.parametrize("endpoint", ["/api/v1/jobs", "/api/v1/jobs/batch", "/api/v1/jobs/validate"])
+@pytest.mark.parametrize(
+    "endpoint", ["/api/v1/jobs", "/api/v1/jobs/batch", "/api/v1/jobs/validate"]
+)
 def test_webm_invalid_audio_rejected_before_queue(integration_client, audio, endpoint) -> None:
     client, store, media_root = integration_client
     (media_root / "source.mp4").write_bytes(b"source")
-    job = {"source_root_key": "root", "source_path": "source.mp4", "video_export": "webm", "audio_export": audio}
+    job = {
+        "source_root_key": "root",
+        "source_path": "source.mp4",
+        "video_export": "webm",
+        "audio_export": audio,
+    }
     payload = job if endpoint == "/api/v1/jobs" else {"jobs": [job]}
     response = client.post(endpoint, json=payload)
     assert response.status_code == 422
@@ -476,6 +484,7 @@ def test_webm_invalid_audio_rejected_before_queue(integration_client, audio, end
 def test_settings_concurrency_restore_and_ceiling(integration_client, monkeypatch) -> None:
     import json
     from types import SimpleNamespace
+
     import video_converter.api.routes as routes
 
     client, store, _ = integration_client
@@ -484,9 +493,13 @@ def test_settings_concurrency_restore_and_ceiling(integration_client, monkeypatc
     restored = client.get("/api/v1/settings").json()
     assert restored["worker_concurrency"] == 3
     assert restored["worker_concurrency_limit"] == 3
-    rejected = client.post("/api/v1/settings", json={"worker_concurrency": 4, "worker_concurrency_limit": 8})
+    rejected = client.post(
+        "/api/v1/settings", json={"worker_concurrency": 4, "worker_concurrency_limit": 8}
+    )
     assert rejected.status_code == 422
-    saved = client.post("/api/v1/settings", json={"worker_concurrency": 1, "worker_concurrency_limit": 8})
+    saved = client.post(
+        "/api/v1/settings", json={"worker_concurrency": 1, "worker_concurrency_limit": 8}
+    )
     assert saved.status_code == 200
     assert saved.json()["worker_concurrency_limit"] == 3
     assert client.get("/api/v1/settings").json()["worker_concurrency"] == 1

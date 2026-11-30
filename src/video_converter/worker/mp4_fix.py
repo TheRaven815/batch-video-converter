@@ -44,7 +44,9 @@ def fix_mp4(
     source_size = src.stat().st_size
     required_bytes = source_size + max(1_048_576, source_size // 20)
     reserve = max(0, int(getattr(cfg, "min_free_disk_bytes", 536_870_912)))
-    if any(shutil.disk_usage(path).free < required_bytes + reserve for path in (temp_root, outputs)):
+    if any(
+        shutil.disk_usage(path).free < required_bytes + reserve for path in (temp_root, outputs)
+    ):
         raise OSError(errno.ENOSPC, "Insufficient free disk space for MP4 repair")
     timeout = max(1, min(3600, int(getattr(cfg, "ffmpeg_stall_timeout_seconds", 300))))
     with tempfile.TemporaryDirectory(prefix="mp4-fix-", dir=temp_root) as work_dir:
@@ -112,8 +114,8 @@ def fix_mp4(
                 staged = Path(publish_dir) / "repaired.mp4"
                 shutil.copyfile(tmp, staged)
                 if cancel_event is not None and cancel_event.is_set():
-                    raise RuntimeError("MP4 repair cancelled")
+                    raise RuntimeError("MP4 repair cancelled") from None
                 if dst.exists():
-                    raise FileExistsError(f"output already exists: {dst.name}")
+                    raise FileExistsError(f"output already exists: {dst.name}") from None
                 os.replace(staged, dst)
     return dst
