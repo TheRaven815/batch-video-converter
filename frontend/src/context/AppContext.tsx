@@ -44,6 +44,7 @@ export interface AppContextValue {
   filters: JobFilters;
   setFilters: Dispatch<SetStateAction<JobFilters>>;
   summary: Record<JobStatus | 'all', number>;
+  completedClearableCount: number;
   outputs: OutputFileDto[];
   batches: BatchSummaryDto[];
   workerHealth: WorkerHealthResponse | null;
@@ -52,6 +53,7 @@ export interface AppContextValue {
   loadMoreJobs: () => void;
   loadMoreOutputs: () => void;
   runBulkAction: (action: 'cancel' | 'start' | 'archive' | 'delete') => void;
+  handleClearCompletedJobs: () => void;
   handleCancelJob: (id: string) => void;
   handleDeleteJob: (id: string) => void;
   handleClearOutputs: () => void;

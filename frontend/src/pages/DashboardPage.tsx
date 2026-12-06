@@ -121,8 +121,10 @@ export default function DashboardPage() {
               filters={app.filters}
               setFilters={app.setFilters}
               selectedCount={app.selectedJobIds.size}
+              completedCount={app.completedClearableCount}
               setSelectedJobIds={app.setSelectedJobIds}
               runBulkAction={app.runBulkAction}
+              onClearCompleted={app.handleClearCompletedJobs}
             />
             <JobList
               jobsLoading={app.jobsLoading}

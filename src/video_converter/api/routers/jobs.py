@@ -63,6 +63,7 @@ from video_converter.core.models import (
     JobCreateRequest,
     JobIdsRequest,
     JobRecord,
+    JobsClearResponse,
     JobStatus,
     JobValidationItem,
     JobValidationResponse,
@@ -631,3 +632,53 @@ async def delete_jobs_bulk(
     result = JobBulkActionResponse(updated=updated, skipped=skipped)
     await _audit(actor, "jobs.delete", ",".join(payload.job_ids), deleted=len(updated))
     return result
+
+
+@router.post(
+    "/api/v1/jobs/bulk/clear-completed",
+    response_model=JobsClearResponse,
+    dependencies=[Depends(get_current_user)],
+)
+async def clear_completed_jobs(
+    include_archived: Annotated[bool, Query()] = False,
+    actor: Annotated[str, Depends(get_current_user)] = "system",
+) -> JobsClearResponse:
+    list_ids_method = getattr(job_repository, "list_ids", None)
+    if list_ids_method is not None:
+        candidate_ids = [str(job_id) for job_id in await _maybe_await(list_ids_method())]
+    else:
+        candidate_ids = []
+        page_cursor: int | None = 0
+        while page_cursor is not None:
+            page, page_cursor = await _maybe_await(
+                job_repository.list_records_page(cursor=page_cursor, limit=500, newest_first=True)
+            )
+            if not page:
+                break
+            candidate_ids.extend(record.id for record in page)
+
+    deleted = 0
+    chunk_size = 100
+    for chunk_start in range(0, len(candidate_ids), chunk_size):
+        chunk = candidate_ids[chunk_start : chunk_start + chunk_size]
+        prefetched = await _prefetch_job_records(chunk)
+        for job_id in chunk:
+            record = prefetched.get(job_id)
+            if record is None:
+                record = await _maybe_await(_get_job_record(job_id))
+            if record is None or record.status != JobStatus.completed:
+                continue
+            if record.archived and not include_archived:
+                continue
+            await _maybe_await(job_repository.delete(record.id))
+            await asyncio.to_thread(_delete_job_artifacts, record)
+            deleted += 1
+
+    await _audit(
+        actor,
+        "jobs.clear_completed",
+        "completed",
+        deleted=deleted,
+        include_archived=include_archived,
+    )
+    return JobsClearResponse(deleted=deleted)

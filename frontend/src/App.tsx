@@ -27,6 +27,7 @@ import {
   bulkDelete,
   bulkStart,
   cancelJob,
+  clearCompletedJobs,
   clearOutputs,
   createJobsBatch,
   getAuthToken,
@@ -274,6 +275,14 @@ export function App() {
     return counts;
   }, [server.allJobs]);
 
+  const completedClearableCount = useMemo(() => {
+    if (!filters.includeArchived) return summary.completed;
+    const loadedCompleted = server.jobs.filter(
+      (job) => normalizeStatus(job.status) === 'completed',
+    ).length;
+    return Math.max(summary.completed, loadedCompleted);
+  }, [filters.includeArchived, server.jobs, summary.completed]);
+
   const executeBulkAction = useCallback(
     async (action: 'cancel' | 'start' | 'archive' | 'delete', ids: string[]) => {
       const actions = {
@@ -347,6 +356,31 @@ export function App() {
     },
     [server.refreshAll, showToast, t],
   );
+
+  const handleClearCompletedJobs = useCallback(() => {
+    if (!completedClearableCount) {
+      showToast(t('toast.noCompletedJobs'), 'info');
+      return;
+    }
+    setConfirmRequest({
+      title: t('confirm.clearCompleted.title', { count: completedClearableCount }),
+      body: t('confirm.clearCompleted.body'),
+      confirmLabel: t('confirm.clearCompleted.action'),
+      action: async () => {
+        try {
+          const result = await clearCompletedJobs(filters.includeArchived);
+          setSelectedJobIds(new Set());
+          showToast(t('toast.completedCleared', { count: result.deleted }), 'success');
+          await server.refreshAll();
+        } catch (error) {
+          showToast(
+            error instanceof Error ? error.message : t('toast.completedClearFailed'),
+            'error',
+          );
+        }
+      },
+    });
+  }, [completedClearableCount, filters.includeArchived, server, showToast, t]);
 
   const handleDeleteJob = useCallback(
     (id: string) =>
@@ -584,6 +618,7 @@ export function App() {
       filters,
       setFilters,
       summary,
+      completedClearableCount,
       outputs: server.outputs,
       batches: server.batches,
       workerHealth: server.workerHealth,
@@ -592,6 +627,7 @@ export function App() {
       loadMoreJobs: () => void server.fetchNextJobs(),
       loadMoreOutputs: () => void server.fetchNextOutputs(),
       runBulkAction,
+      handleClearCompletedJobs,
       handleCancelJob,
       handleDeleteJob,
       handleClearOutputs,
@@ -629,7 +665,9 @@ export function App() {
       selectedJobIds,
       filters,
       summary,
+      completedClearableCount,
       runBulkAction,
+      handleClearCompletedJobs,
       handleCancelJob,
       handleDeleteJob,
       handleClearOutputs,

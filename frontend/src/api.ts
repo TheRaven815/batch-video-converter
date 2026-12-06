@@ -7,6 +7,7 @@ import type {
   JobCreateRequest,
   JobFilters,
   JobRecord,
+  JobsClearResponse,
   JobValidationResponse,
   MediaBrowseResponse,
   MediaFolderScanResponse,
@@ -248,6 +249,16 @@ export async function bulkDelete(jobIds: string[]): Promise<JobBulkActionRespons
     method: 'POST',
     body: JSON.stringify({ job_ids: jobIds }),
   });
+}
+
+export async function clearCompletedJobs(includeArchived = false): Promise<JobsClearResponse> {
+  const params = new URLSearchParams();
+  if (includeArchived) params.set('include_archived', 'true');
+  const query = params.toString();
+  return request<JobsClearResponse>(
+    `/api/v1/jobs/bulk/clear-completed${query ? `?${query}` : ''}`,
+    { method: 'POST' },
+  );
 }
 
 export async function listOutputs(limit = 50, cursor?: string | null): Promise<OutputListResponse> {

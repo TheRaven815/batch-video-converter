@@ -1001,10 +1001,42 @@ body.drawer-open {
   gap: 0.5rem;
 }
 .panel-actions {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  padding-top: 0.625rem;
+  border-top: 1px solid var(--border-subtle);
+}
+.toolbar-group {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.375rem;
+}
+.toolbar-divider {
+  width: 0;
+  height: 1.25rem;
+  border-left: 1px solid var(--border-strong);
+  margin: 0 0.125rem;
+  flex-shrink: 0;
+}
+.btn-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.15rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+  background-color: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success-border);
 }
 .toolbar-select {
   width: auto !important;
@@ -1313,6 +1345,8 @@ select.form-input {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 0.625rem;
 }
@@ -1323,6 +1357,20 @@ select.form-input {
   display: flex;
   align-items: center;
   gap: 0.45rem;
+}
+.outputs-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.2rem;
+  padding: 0 0.375rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
 }
 
 .outputs-scroll {

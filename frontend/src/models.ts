@@ -33,6 +33,7 @@ export type JobBulkActionResponse = Omit<
   updated: JobRecord[];
   skipped: JobActionSkip[];
 };
+export type JobsClearResponse = Schemas['JobsClearResponse'];
 export type MediaRootDto = Schemas['MediaRootDto'];
 export type MediaBrowseEntryDto = Omit<Schemas['MediaBrowseEntryDto'], 'type'> & {
   type: 'dir' | 'file';

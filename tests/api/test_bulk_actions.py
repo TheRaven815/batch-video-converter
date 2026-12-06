@@ -149,6 +149,38 @@ def test_archived_terminal_job_can_be_started_and_becomes_visible(monkeypatch: A
     assert fake_repository.queue == [record.id]
 
 
+def test_clear_completed_jobs_removes_only_completed_and_respects_archived(
+    monkeypatch: Any,
+) -> None:
+    archived_done = _make_job("done-archived", JobStatus.completed)
+    archived_done.archived = True
+    records = {
+        "done-1": _make_job("done-1", JobStatus.completed),
+        "done-archived": archived_done,
+        "running-1": _make_job("running-1", JobStatus.running),
+        "queued-1": _make_job("queued-1", JobStatus.queued),
+        "failed-1": _make_job("failed-1", JobStatus.failed),
+        "cancelled-1": _make_job("cancelled-1", JobStatus.cancelled),
+    }
+    fake_repository = _FakeJobRepository(ids=list(records.keys()), records=records)
+    fake_repository.queue = ["queued-1"]
+
+    monkeypatch.setattr(api, "job_repository", fake_repository)
+
+    result = api.clear_completed_jobs()
+
+    assert result.deleted == 1
+    assert "done-1" not in fake_repository.records
+    assert "done-1" not in fake_repository.index
+    assert "done-archived" in fake_repository.records
+    assert {"running-1", "queued-1", "failed-1", "cancelled-1"}.issubset(fake_repository.records)
+
+    result_with_archived = api.clear_completed_jobs(include_archived=True)
+    assert result_with_archived.deleted == 1
+    assert "done-archived" not in fake_repository.records
+    assert api.clear_completed_jobs(include_archived=True).deleted == 0
+
+
 def test_compat_module_delattr_restores_routes_attribute() -> None:
     import video_converter.api.routes as routes
 

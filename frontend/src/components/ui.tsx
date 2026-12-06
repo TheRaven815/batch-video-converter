@@ -22,6 +22,7 @@ import {
   XCircle,
   AlertTriangle,
   RotateCcw,
+  CheckCheck,
 } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { ModalDialog } from './ModalDialog';
@@ -426,24 +427,29 @@ export function OutputsPanel({
     <div className="sidebar-panel">
       <div className="sidebar-header">
         <span className="sidebar-title">
-          <Archive size={14} className="text-zinc-400" />
+          <Archive size={14} className="text-zinc-400" aria-hidden="true" />
           <span>{t('outputs.title')}</span>
-        </span>
-        <div className="flex items-center gap-2">
-          {onClear && outputs.length > 0 && (
-            <button
-              onClick={onClear}
-              className="btn-icon"
-              title={t('outputs.clear')}
-              aria-label={t('outputs.clear')}
-            >
-              <Trash2 size={14} />
-            </button>
-          )}
-          <span className="text-xs font-mono text-zinc-500">
-            {t('outputs.files', { count: outputs.length })}
+          <span
+            className="outputs-count-pill font-mono tabular-nums"
+            title={t('outputs.files', { count: outputs.length })}
+            aria-label={t('outputs.files', { count: outputs.length })}
+          >
+            {outputs.length}
           </span>
-        </div>
+        </span>
+        {onClear && (
+          <button
+            type="button"
+            onClick={onClear}
+            disabled={outputs.length === 0}
+            className="btn btn-danger btn-xs"
+            title={t('outputs.clear')}
+            aria-label={t('outputs.clear')}
+          >
+            <Trash2 size={12} aria-hidden="true" />
+            <span>{t('outputs.clearAction')}</span>
+          </button>
+        )}
       </div>
       <div className="space-y-2 outputs-scroll pr-1">
         {outputs.length ? (
@@ -462,6 +468,7 @@ export function OutputsPanel({
                 </span>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   if (!output.preview_url) return;
                   void getProtectedMediaUrl(output.preview_url)
@@ -472,24 +479,26 @@ export function OutputsPanel({
                 title={t('common.preview')}
                 aria-label={t('outputs.previewNamed', { filename: output.filename })}
               >
-                <Play size={12} />
+                <Play size={12} aria-hidden="true" />
               </button>
               <button
+                type="button"
                 onClick={() => onDownload?.(output.filename)}
                 className="output-btn"
                 title={t('common.download')}
                 aria-label={t('outputs.downloadNamed', { filename: output.filename })}
               >
-                <Download size={12} />
+                <Download size={12} aria-hidden="true" />
               </button>
               {onDelete && (
                 <button
+                  type="button"
                   onClick={() => onDelete(output.filename)}
                   className="output-btn"
                   title={t('common.delete')}
                   aria-label={t('outputs.deleteNamed', { filename: output.filename })}
                 >
-                  <Trash2 size={12} />
+                  <Trash2 size={12} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -642,14 +651,18 @@ export function JobControls({
   filters,
   setFilters,
   selectedCount,
+  completedCount,
   setSelectedJobIds,
   runBulkAction,
+  onClearCompleted,
 }: {
   filters: JobFilters;
   setFilters: React.Dispatch<React.SetStateAction<JobFilters>>;
   selectedCount: number;
+  completedCount: number;
   setSelectedJobIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   runBulkAction: (action: 'cancel' | 'start' | 'archive' | 'delete') => void;
+  onClearCompleted: () => void;
 }) {
   const { t } = useI18n();
   const statuses: JobStatus[] = ['queued', 'running', 'cancelled', 'completed', 'failed'];
@@ -753,51 +766,81 @@ export function JobControls({
       </div>
 
       <div className="panel-actions">
-        {selectedCount > 0 && (
-          <span className="selected-count-pill font-mono tabular-nums">
-            {t('job.selectedCount', { count: selectedCount })}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={() => runBulkAction('start')}
-          disabled={!selectedCount}
-          className="btn btn-outline btn-sm"
-        >
-          {t('common.start')}
-        </button>
-        <button
-          type="button"
-          onClick={() => runBulkAction('cancel')}
-          disabled={!selectedCount}
-          className="btn btn-outline btn-sm"
-        >
-          {t('common.cancel')}
-        </button>
-        <button
-          type="button"
-          onClick={() => runBulkAction('archive')}
-          disabled={!selectedCount}
-          className="btn btn-outline btn-sm"
-        >
-          {t('common.archive')}
-        </button>
-        <button
-          type="button"
-          onClick={() => setSelectedJobIds(new Set())}
-          disabled={!selectedCount}
-          className="btn btn-outline btn-sm"
-        >
-          {t('common.clear')}
-        </button>
-        <button
-          type="button"
-          onClick={() => runBulkAction('delete')}
-          disabled={!selectedCount}
-          className="btn btn-danger btn-sm"
-        >
-          {t('job.deleteSelected')}
-        </button>
+        <div className="toolbar-group" role="group" aria-label={t('job.selectionGroupAria')}>
+          {selectedCount > 0 && (
+            <>
+              <span className="selected-count-pill font-mono tabular-nums">
+                {t('job.selectedCount', { count: selectedCount })}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedJobIds(new Set())}
+                className="btn btn-ghost-muted btn-sm"
+                title={t('job.clearSelectionTitle')}
+              >
+                <X size={12} aria-hidden="true" />
+                <span>{t('job.clearSelection')}</span>
+              </button>
+              <span className="toolbar-divider" role="separator" aria-orientation="vertical" />
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => runBulkAction('start')}
+            disabled={!selectedCount}
+            className="btn btn-outline btn-sm"
+            title={t('job.restartSelectedTitle')}
+          >
+            <Play size={12} aria-hidden="true" />
+            <span>{t('job.restartSelected')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => runBulkAction('cancel')}
+            disabled={!selectedCount}
+            className="btn btn-outline btn-sm"
+            title={t('job.cancelSelectedTitle')}
+          >
+            <XCircle size={12} aria-hidden="true" />
+            <span>{t('job.cancelSelected')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => runBulkAction('archive')}
+            disabled={!selectedCount}
+            className="btn btn-outline btn-sm"
+            title={t('job.archiveSelectedTitle')}
+          >
+            <Archive size={12} aria-hidden="true" />
+            <span>{t('job.archiveSelected')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => runBulkAction('delete')}
+            disabled={!selectedCount}
+            className="btn btn-danger btn-sm"
+            title={t('job.deleteSelectedTitle')}
+          >
+            <Trash2 size={12} aria-hidden="true" />
+            <span>{t('job.deleteSelected')}</span>
+          </button>
+        </div>
+
+        <div className="toolbar-group" role="group" aria-label={t('job.queueCleanupGroupAria')}>
+          <button
+            type="button"
+            onClick={onClearCompleted}
+            disabled={completedCount === 0}
+            className="btn btn-outline btn-sm"
+            title={t('job.clearCompletedTitle')}
+          >
+            <CheckCheck size={13} aria-hidden="true" />
+            <span>{t('job.clearCompleted')}</span>
+            {completedCount > 0 && (
+              <span className="btn-count-badge font-mono tabular-nums">{completedCount}</span>
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );

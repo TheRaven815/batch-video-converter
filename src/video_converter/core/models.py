@@ -312,6 +312,10 @@ class JobBulkActionResponse(BaseModel):
     skipped: list[JobActionSkip] = Field(default_factory=list)
 
 
+class JobsClearResponse(BaseModel):
+    deleted: int = Field(default=0, ge=0)
+
+
 class BatchActionResponse(BaseModel):
     batch_id: str
     action: str
